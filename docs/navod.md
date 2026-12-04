@@ -78,6 +78,7 @@ animbench install-browser                                 stáhne Chromium pro t
 animbench check-gpu                                       ověří akceleraci
 animbench run <adresa> [--out <soubor.ndjson>] [--cpu]    jeden běh
 animbench run <adresa> --universal [--duration <ms>] [--settle <ms>]   libovolná stránka
+animbench run <adresa> --trace [--cpu-throttle <násobek>]   snímky na displeji
 animbench batch <config.json>                             matice kombinací
 animbench aggregate <soubor.ndjson>... <soubor.csv> [--batch <id>]   souhrn
 ```
@@ -107,6 +108,10 @@ pnpm dev run https://example.com/ --universal --duration 10000 --settle 1000
 ```
 
 Podrobnosti v kapitole [Univerzální režim](#univerzální-režim).
+
+S `--trace` běh zaznamená i snímky, které došly na displej, a vypíše je vedle
+snímků sondy. `--cpu-throttle 4` přitom zpomalí procesor stránky čtyřikrát
+(viz [Snímky na displeji](#snímky-na-displeji)).
 
 ### Dávka
 
@@ -229,6 +234,7 @@ změří.
 | `runTimeoutMs` | 300 000 | jak dlouho čekat na `__benchDone` |
 | `cooldownMs` | 3 000 | prodleva mezi běhy |
 | `cpuSampleIntervalMs` | vypnuto | interval vzorkování procesoru; pro měření 1 000 |
+| `traceFrames` | vypnuto | `true` zaznamená snímky na displeji; `"both"` změří každou kombinaci se záznamem i bez něj |
 
 Prodleva slouží k vychladnutí zařízení. U dlouhých zátěžových běhů na pasivně
 chlazených strojích má smysl ji zvýšit.
@@ -279,6 +285,7 @@ začátku upozorní, protože omezuje výkon a měřilo by se toto nastavení.
 | `target` | `desktop` | `android` měří Chrome na telefonu připojeném přes adb |
 | `deviceSerial` | — | který telefon, je-li jich připojeno víc |
 | `adbPath` | hledá se | cesta k `adb`, pokud ho nástroj nenajde sám |
+| `cpuThrottlingRate` | vypnuto | kolikrát zpomalit procesor stránky; jen pro negativní kontrolu |
 
 Velikost okna musí být napříč porovnávanými běhy stejná, pokud se scéna
 přizpůsobuje jeho šířce. Nástroj zaznamenává rozměr, který stránka skutečně
@@ -495,6 +502,69 @@ záznamu nebo prodlevou se také nesdružují.
 
 ---
 
+## Snímky na displeji
+
+Sonda počítá jen snímky hlavního vlákna. Animace, kterou prohlížeč předá
+kompozitoru (CSS přechody a klíčové snímky, Web Animations vlastností
+`transform` a `opacity`), ale posouvá obraz i tehdy, když hlavní vlákno
+nestíhá. Sonda pak ukáže méně snímků, než uživatel vidí.
+
+S `timing.traceFrames: true` (u jednoho běhu `--trace`) nástroj během běhu
+nahrává přes DevTools trace Chromu. Ke každému snímku displeje si uloží čas
+vsync a jak snímek dopadl:
+
+| výsledek | kdy | počítá se |
+|---|---|---|
+| **posunul obraz** (`moved`) | prezentován celý, nebo zčásti, když se posunula animace kompozitoru | ano |
+| **zastaralý** (`stale`) | prezentován zčásti bez animace kompozitoru: displej ukázal staré polohy | ne |
+| **zahozený** (`dropped`) | nedošel na displej | ne |
+| **bez aktualizace** (`no-update`) | nic nového k zobrazení; v ustáleném okně to znamená, že obraz stál | ne |
+
+Ke stejnému snímku může Chrome zapsat dva záznamy, běžný a rozdvojený
+(`FORKED`); snímek posunul obraz, když ho posunul kterýkoli z nich.
+
+Metriky s předponou `moved` se počítají stejnými vzorci jako metriky sondy,
+jen z časů vsync snímků, které obraz posunuly, a ve stejném ustáleném okně.
+Snímek, který obraz neposunul, se tak projeví jako delší rozestup. Počty
+zastaralých, zahozených snímků a snímků bez aktualizace se uvádějí zvlášť.
+
+| metrika | význam |
+|---|---|
+| `movedRefreshRatio` | podíl dosažené a dosažitelné frekvence na displeji |
+| `movedMeanFps`, `movedP5Fps`, `movedP1Fps` | frekvence a její percentily |
+| `movedFramesOverBudget`, `…Ratio` | snímky nad rozpočtem (rozestup nad 1,5 rozpočtu) |
+| `movedMaxIntervalMs` | nejdelší rozestup |
+| `movedLatencyMs` | medián doby od vsync do prezentace |
+| `movedFrameCount`, `staleFrames`, `droppedFrames`, `noUpdateFrames` | počty podle výsledku |
+| `displayFrameCount` | všechny snímky displeje v okně |
+| `displaySwapCount` | výměny celého displeje v okně, jen pro kontrolu |
+
+Metriky sondy zůstávají a říkají, kolik snímků stihlo hlavní vlákno.
+
+**Negativní kontrola.** S `browser.cpuThrottlingRate: 4` (u jednoho běhu
+`--cpu-throttle 4`) nástroj přes DevTools zpomalí procesor stránky čtyřikrát.
+Technika řízená skriptem musí ztratit snímky i na displeji, techniky
+kompozitoru ne:
+
+| 2000 prvků, CPU 4× pomalejší | sonda | displej (`moved`) |
+|---|---:|---:|
+| raf | 26,9 | 26,9 |
+| css-transition | 11,2 | 60,0 |
+| css-keyframes | 21,9 | 60,0 |
+| waapi | 26,1 | 60,0 |
+
+Zpomalené běhy se nikdy nesdružují s běhy na plné rychlosti.
+
+**Režie záznamu.** `traceFrames: "both"` změří každou kombinaci jednou se
+záznamem a jednou bez něj, obě varianty s vlastním rozehřívacím během,
+v jedné náhodně promíchané dávce. Běhy se záznamem a bez něj se ve výstupu
+nesdružují, takže režii jde odečíst přímo z CSV (sloupec `traceFrames`).
+
+Trace funguje v Chromu na počítači i na Androidu. Safari na iPhonu ho
+nevystavuje, tam zůstávají jen metriky sondy.
+
+---
+
 ## Výstupy
 
 ### NDJSON
@@ -517,6 +587,8 @@ Důvody zahození:
 | `power-changed` | během běhu se změnilo napájení, které `requirePowerSource` vyžaduje |
 | `timeout` | stránka neohlásila připravenost nebo dokončení včas |
 | `navigation-error` | adresu se nepodařilo načíst |
+| `trace-incomplete` | v trace chybí značka startu, snímky nejde sladit s během |
+| `trace-data-loss` | Chromu se zaplnil buffer trace a část snímků chybí |
 
 Ke každému běhu se automaticky zapisuje i prostředí: verze prohlížeče, grafický
 renderer, skutečná velikost okna, model a procesor stroje, paměť, operační
@@ -530,6 +602,23 @@ přebuildovat nebo restartovat.
 Univerzální běh nese navíc pole `universal` s nastavením (`durationMs`,
 `settleMs`) a v `meta` hodnotu `probe: "universal"`.
 
+Běh se záznamem nese `traceFrames: true` a pole `trace`, zpomalený běh
+`cpuThrottlingRate`. Snímky v `trace.frames` jsou zapsané úsporně, jeden
+prvek nebo znak na snímek displeje, seřazené podle času:
+
+| pole | obsah |
+|---|---|
+| `sequence` | číslo snímku displeje (`frame_sequence`) |
+| `begin` | čas vsync v hodinách stránky, ms |
+| `movedAfterMs` | od vsync do prezentace, která posunula obraz; `null`, když žádná |
+| `regular`, `forked` | stav běžného a rozdvojeného záznamu: `A` celý, `P` zčásti, `D` zahozen, `N` bez aktualizace, `-` záznam chybí, `?` jiný stav |
+| `regularFlags`, `forkedFlags` | číslice na snímek: 1 animace kompozitoru, 2 animace hlavního vlákna, 3 obě |
+| `otherStates` | názvy stavů zapsaných jako `?` |
+
+Vedle nich `trace.displaySwaps` (časy výměn celého displeje), posun hodin
+`clockOffsetMs`, proces stránky `rendererPid` a velikost trace `bytes`. Běh
+s 24 s záznamem zabere v NDJSON asi 63 kB.
+
 ### CSV
 
 Jeden řádek na kombinaci a zařízení. První sloupce popisují podmínky měření,
@@ -542,6 +631,8 @@ pak následují parametry matice, počty běhů a metriky.
 | `display` | hlavní displej podle systému, např. `DELL U2719D 2560x1440@60Hz` |
 | `batteryMin`, `batteryMax` | rozsah nabití baterie během běhů skupiny |
 | `cpuSampleIntervalMs` | interval vzorkování procesoru; prázdné, když se nevzorkovalo |
+| `traceFrames` | `true`, když běhy zaznamenaly snímky na displeji |
+| `cpuThrottlingRate` | zpomalení procesoru u negativní kontroly; jinak prázdné |
 | `probe` | `built-in` (vestavěná sonda) nebo `universal` |
 | `probeDurationMs`, `probeSettleMs` | nastavení univerzálního režimu; u vestavěné sondy prázdné |
 | `page` | adresa stránky bez parametrů; jen u univerzálního režimu |
@@ -576,8 +667,12 @@ pak následují parametry matice, počty běhů a metriky.
 | `gpuIdleRatio_mean` | vytížení grafické karty se scénou postavenou, ale v klidu |
 | `gpuExtraRatio_mean` | rozdíl obou; na macOS se šumem, viz níže |
 | `cpuSampleCount_mean` | počet vzorků uvnitř měřeného okna |
+| `movedRefreshRatio_mean`, `movedMeanFps_mean` a další `moved…` | totéž ze snímků na displeji, viz [Snímky na displeji](#snímky-na-displeji) |
+| `staleFrames_mean`, `droppedFrames_mean`, `noUpdateFrames_mean` | snímky, které obraz neposunuly |
+| `displayFrameCount_mean`, `displaySwapCount_mean` | snímky a výměny displeje v okně |
 
-Sloupce procesoru jsou prázdné, když dávka běžela bez vzorkování.
+Sloupce procesoru jsou prázdné, když dávka běžela bez vzorkování, sloupce
+`moved…` a snímků displeje, když běžela bez záznamu.
 
 ---
 

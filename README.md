@@ -50,6 +50,7 @@ one does not launch.
 animbench check-gpu                          # verify hardware acceleration
 animbench run <url> [--out runs.ndjson] [--cpu] [--android]
 animbench run <url> --universal [--duration 10000] [--settle 1000]
+animbench run <url> --trace [--cpu-throttle 4]   # frames on the display, negative control
 animbench batch config.json                  # full parameter matrix
 animbench aggregate runs.ndjson... summary.csv [--batch <id>]
 animbench --version
@@ -122,13 +123,51 @@ What it cannot know about the page:
 Universal runs are never grouped with built-in runs, nor with universal runs of
 another length or another page.
 
+## Frames on the display
+
+The probe sees the main thread only. An animation the compositor runs on its
+own (CSS transitions and keyframes, Web Animations of `transform` and
+`opacity`) keeps reaching the display while the main thread is busy, so the
+probe reports fewer frames than the user sees.
+
+`--trace`, or `"timing": { "traceFrames": true }` in a batch, records a Chrome
+trace over DevTools during each run and keeps, for every display frame, its
+vsync time and how it ended. A frame **moved** the picture when Chrome
+presented it whole, or partially while a compositor animation advanced. A
+partial update without one is **stale**: the display swapped, but showed old
+positions. **Dropped** and **no-update** frames moved nothing either. Frames
+that did not move the picture are counted apart and show up as longer
+intervals in the `moved*` metrics, which use the probe's formulas on the vsync
+times of moved frames, in the same steady-state window.
+
+| | probe, CPU 4× slower | display (`moved`), CPU 4× slower |
+|---|---|---|
+| raf | 26.9 fps | 26.9 fps |
+| css-transition | 11.2 fps | 60.0 fps |
+| css-keyframes | 21.9 fps | 60.0 fps |
+| waapi | 26.1 fps | 60.0 fps |
+
+Grid of 2000 elements, 60 Hz display, one run each. A script-driven animation
+loses frames on the display together with its main thread; compositor
+animations keep theirs.
+
+- `"traceFrames": "both"` measures every combination with and without a trace,
+  shuffled together, to read the cost of tracing from one batch.
+- `"browser": { "cpuThrottlingRate": 4 }`, or `--cpu-throttle 4`, slows the
+  page's CPU over DevTools as a negative control.
+
+Traced, untraced and throttled runs are never grouped together. Tracing works
+on desktop Chrome and on Android; Safari on iOS has no such trace.
+
 ## Output
 
-- **NDJSON** — one line per run with raw timestamps, CPU samples, the machine,
-  its power state and, for discarded runs, the reason.
+- **NDJSON** — one line per run with raw timestamps, CPU samples, display
+  frames from the trace, the machine, its power state and, for discarded runs,
+  the reason.
 - **CSV** — one row per combination, device and probe, merging any number of
   NDJSON files: frame-interval percentiles, frames over budget, achieved vs. achievable
-  refresh rate, main-thread and process CPU shares, and GPU utilisation read
+  refresh rate, the same from frames that moved the picture on the display,
+  main-thread and process CPU shares, and GPU utilisation read
   from the operating system (whole GPU on macOS, the browser's GPU process on
   Windows).
 

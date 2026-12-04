@@ -14,11 +14,11 @@ metodickou kapitolu práce.
 | vydání | 0.1.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.1.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.1.0) |
 | měření časování snímků | hotovo |
 | univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
-| snímky kompozitoru z trace | záznam hotov a ověřen proti výměnám displeje; metriky z nich čekají |
+| snímky na displeji z trace | hotovo: metriky `moved…`, negativní kontrola ověřena; režii změří blok D10 v animbench-lab |
 | ořez na ustálené okno | hotovo |
 | vytížení procesoru (CDP) | hotovo, režie ověřena |
 | automatický záznam stroje a napájení | hotovo (macOS ověřen na stroji) |
-| testy | 143; prvních 97 ověřených mutacemi |
+| testy | 177; prvních 97 ověřených mutacemi |
 | pilotní měření | hotovo — 429 běhů, bez CPU vzorkování |
 | Android | hotovo, ověřeno na emulátoru — **čeká na skutečný telefon** |
 | zařízení a napájení v CSV, slučování sad | hotovo |
@@ -200,7 +200,8 @@ kompozitor stránky.
   posun obou hodin a pozná se i proces stránky. Snímky sondy pak leží
   v mediánu 0,04 ms od snímků kompozitoru.
 - **Čtení po proudech.** Trace se po běhu čte po částech a ponechají se jen
-  řádky se snímky, značkou a výměnami displeje. K běhu se ukládá asi 120 kB.
+  řádky se snímky, značkou a výměnami displeje. K běhu se ukládá asi 63 kB
+  (viz rozhodnutí 14).
 
 **Rozdvojené snímky.** Ke stejnému snímku displeje (číslu `frame_sequence`)
 může trace obsahovat dva záznamy PipelineReporter: běžný a rozdvojený
@@ -231,6 +232,55 @@ na záznamech PipelineReporter nezávisí: počet prezentovaných snímků se
 s počtem výměn shodoval přesně u všech čtyř technik, v podrobném trace
 (239, 215, 240, 239 snímků za 4 s) i v úsporném trace z nástroje (480, 475,
 480, 480 za 8 s). Výměny displeje se proto ukládají k běhu jako kontrola.
+
+### 14. Plynulost na displeji se počítá ze snímků, které posunuly obraz
+
+Prezentovaný snímek ještě neznamená, že se obraz pohnul. U techniky `raf` se
+při přetíženém hlavním vlákně displej vymění i tehdy, když kompozitor nemá
+nové polohy, a ukáže tentýž obraz. Pravidlo (`frameOutcome`), dohodnuté
+s plánem měření animbench-lab před měřením:
+
+- **posunul obraz:** některý záznam snímku je `PRESENTED_ALL`, nebo
+  `PRESENTED_PARTIAL` s příznakem animace kompozitoru;
+- **zastaralý:** prezentovaný, ale jen zčásti a bez animace kompozitoru;
+- **zahozený:** některý záznam zahozen a žádný neprezentoval;
+- **bez aktualizace:** jinak. V ustáleném okně se všechny prvky pohybují, takže
+  snímek bez aktualizace znamená, že obraz stál.
+
+Metriky `moved…` se počítají stejnými vzorci jako metriky sondy, z časů vsync
+snímků, které obraz posunuly, v ustáleném okně. Ostatní snímky se projeví jako
+delší rozestup a jejich počty se ukládají zvlášť. Čas vsync se bere místo času
+prezentace, protože ten přidává zpoždění, které se mezi snímky liší. Stav
+každého záznamu zůstává v surových datech, takže pravidlo jde později
+přepočítat.
+
+**Negativní kontrola**, procesor stránky zpomalený čtyřikrát přes DevTools
+(`Emulation.setCPUThrottlingRate`), grid 2000 prvků, okno 8 s, jeden běh:
+
+| technika | sonda | displej (`moved`) | snímky displeje | výměny displeje |
+|---|---:|---:|---|---:|
+| raf | 26,93 | 26,93 | 216 posunulo, 29 zastaralých, 246 zahozených | 215 |
+| css-transition | 11,24 | 60,00 | 480 posunulo | 480 |
+| css-keyframes | 21,92 | 60,01 | 480 posunulo | 480 |
+| waapi | 26,11 | 60,00 | 480 posunulo | 480 |
+
+Technika řízená skriptem ztratí snímky na displeji stejně jako v hlavním
+vlákně, techniky kompozitoru drží frekvenci displeje. Zastaralé snímky raf
+nevedly k výměně displeje (215 výměn proti 216 posunutým snímkům), takže je
+správné je nepočítat. Bez zpomalení se počet posunutých snímků shodoval
+s výměnami displeje u všech čtyř technik (480, 477, 480, 480 za 8 s).
+
+**Úsporný zápis.** Stav a příznaky každého záznamu se ukládají jako jeden znak
+na snímek, časy na mikrosekundy. Běh s 24 s záznamem má v NDJSON 63 kB místo
+dřívějších asi 120 kB; plán měření animbench-lab tak zůstane hluboko pod
+limitem GitHubu 50 MB na soubor.
+
+**Režie záznamu.** `traceFrames: "both"` změří každou kombinaci se záznamem
+i bez něj v jedné promíchané dávce, každou variantu s vlastním rozehřívacím
+během. Běhy se záznamem a bez něj se nikdy nesdružují. Režii změří blok
+`d10-trace-overhead` v animbench-lab, s pravidlem stanoveným předem v plánu
+měření. Zpomalení procesoru (`browser.cpuThrottlingRate`) slouží jen
+k negativní kontrole a takové běhy se také sdružují zvlášť.
 
 ---
 
@@ -291,8 +341,8 @@ nejhorší procento snímků už na 48 %.
 - **Jedno zařízení.** Všechna dosavadní data pocházejí z jednoho stroje, jednoho
   prohlížeče (Chrome 151) a jednoho grafického rozhraní (Metal).
 - **Kompozitor bez trace není vidět.** Sonda i čas hlavního vlákna pokrývají
-  jen vlákno stránky; snímky kompozitoru dává až `traceFrames`. Safari na
-  iPhonu trace nevystavuje.
+  jen vlákno stránky; snímky na displeji dává až `traceFrames`. Safari na
+  iPhonu trace nevystavuje. Režie záznamu se teprve změří (rozhodnutí 14).
 - **Vytížení grafické karty se čte z operačního systému**, protože ho prohlížeč
   nevystavuje: na macOS za celou grafiku (včetně plochy a ostatních aplikací),
   na Windows jen za proces grafiky prohlížeče, na Linuxu a Androidu vůbec.
