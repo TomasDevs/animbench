@@ -24,18 +24,30 @@ The tool knows nothing about the page it measures. It works in two modes:
 ## Install
 
 ```bash
-pnpm install
-pnpm exec playwright install chromium
+npm install --global animbench
+animbench install-browser    # the Chromium build this version of animbench uses
 ```
+
+Or without installing:
+
+```bash
+npx animbench install-browser
+npx animbench run https://example.com/ --universal
+```
+
+`install-browser` goes through the Playwright that animbench depends on. A bare
+`npx playwright install` may fetch a newer Playwright and a browser build this
+one does not launch.
 
 ## Usage
 
 ```bash
-pnpm dev check-gpu                          # verify hardware acceleration
-pnpm dev run <url> [--out runs.ndjson] [--cpu] [--android]
-pnpm dev run <url> --universal [--duration 10000] [--settle 1000]
-pnpm dev batch config.json                  # full parameter matrix
-pnpm dev aggregate runs.ndjson... summary.csv [--batch <id>]
+animbench check-gpu                          # verify hardware acceleration
+animbench run <url> [--out runs.ndjson] [--cpu] [--android]
+animbench run <url> --universal [--duration 10000] [--settle 1000]
+animbench batch config.json                  # full parameter matrix
+animbench aggregate runs.ndjson... summary.csv [--batch <id>]
+animbench --version
 ```
 
 A batch is driven by a JSON config:
@@ -127,9 +139,20 @@ Detailed documentation is in Czech:
 ## Development
 
 ```bash
-pnpm check   # type check and tests
-pnpm build   # bundle to dist/
+git clone https://github.com/TomasDevs/animbench.git
+cd animbench
+pnpm install
+pnpm exec playwright install chromium
+
+pnpm dev <command>   # run from source, e.g. pnpm dev check-gpu
+pnpm check           # type check and tests
+pnpm build           # bundle to dist/
 ```
+
+Measurements meant to be reproduced, such as those of a study, are best taken
+from a clone: `pnpm-lock.yaml` pins Playwright and with it the browser build,
+whereas an npm install takes the newest compatible Playwright. The browser
+version is recorded with every run either way.
 
 ## License
 

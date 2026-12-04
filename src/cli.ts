@@ -17,6 +17,7 @@ import { writeCsv } from "./output/csv.js";
 import { DEFAULT_BROWSER, DEFAULT_TIMING } from "./types/config.js";
 import type { UniversalSettings } from "./probe/universal.js";
 import { universalFromArgs } from "./cli/universal-args.js";
+import { installBrowser, isMissingBrowser, readOwnVersion } from "./cli/package-info.js";
 import type { RunEnvironment, RunRecord } from "./types/record.js";
 
 function printGpuStatus(status: GpuStatus): void {
@@ -385,6 +386,16 @@ async function commandBatch(configPath: string): Promise<void> {
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
 
+  if (command === "--version" || command === "-v" || command === "version") {
+    console.log(readOwnVersion());
+    return;
+  }
+
+  if (command === "install-browser") {
+    process.exitCode = await installBrowser();
+    return;
+  }
+
   if (command === "check-gpu") {
     const verdict = await withTarget(targetFromArgs(rest), async ({ page }) => {
       const browser = page.context().browser();
@@ -445,17 +456,26 @@ async function main(): Promise<void> {
     return;
   }
 
+  console.log(`animbench ${readOwnVersion()}`);
+  console.log("");
   console.log("Usage: animbench <command>");
+  console.log("  install-browser                    download the Chromium build this version uses");
   console.log("  check-gpu                          verify hardware acceleration");
   console.log("  run <url-or-file> [--out <file>] [--cpu]   measure a single run");
   console.log("      [--universal [--duration <ms>] [--settle <ms>]]   any page, without the contract");
   console.log("  batch <config.json>                measure a matrix of combinations");
   console.log("  aggregate <file.ndjson>... <file.csv> [--batch <id>]   summarise recorded runs");
+  console.log("  --version                          print the version");
   process.exitCode = 1;
 }
 
 main().catch((error: unknown) => {
-  if (error instanceof ConfigError) console.error(`Config error: ${error.message}`);
-  else console.error(error instanceof Error ? error.message : error);
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof ConfigError) console.error(`Config error: ${message}`);
+  else if (isMissingBrowser(message)) {
+    console.error("Chromium for this version of animbench is not installed. Run:");
+    console.error("");
+    console.error("  animbench install-browser");
+  } else console.error(message);
   process.exitCode = 1;
 });

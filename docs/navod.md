@@ -18,12 +18,34 @@ Nástroj neví nic o konkrétní aplikaci a pracuje ve dvou režimech:
 
 ## Instalace
 
+Z npm:
+
 ```bash
+npm install --global animbench
+animbench install-browser
+```
+
+Nebo bez instalace přes `npx animbench <příkaz>`.
+
+`install-browser` stáhne Chromium přes Playwright, na kterém animbench závisí.
+Samotné `npx playwright install` by mohlo stáhnout novější Playwright
+a s ním sestavení prohlížeče, které tato verze nespustí.
+
+Ze zdrojového kódu:
+
+```bash
+git clone https://github.com/TomasDevs/animbench.git
+cd animbench
 pnpm install
 pnpm exec playwright install chromium
 ```
 
 Vyžaduje Node 20 nebo novější.
+
+**Pro měření v práci použijte klon repozitáře.** `pnpm-lock.yaml` v něm drží
+přesnou verzi Playwrightu a tím i prohlížeče. Instalace z npm bere nejnovější
+kompatibilní Playwright, takže na dvou strojích by se mohl lišit prohlížeč.
+Verze prohlížeče se v obou případech zapisuje ke každému běhu.
 
 ---
 
@@ -47,6 +69,7 @@ kompozitoru, kterou měření zkoumá.
 ## Příkazy
 
 ```
+animbench install-browser                                 stáhne Chromium pro tuto verzi
 animbench check-gpu                                       ověří akceleraci
 animbench run <adresa> [--out <soubor.ndjson>] [--cpu]    jeden běh
 animbench run <adresa> --universal [--duration <ms>] [--settle <ms>]   libovolná stránka
@@ -54,8 +77,9 @@ animbench batch <config.json>                             matice kombinací
 animbench aggregate <soubor.ndjson>... <soubor.csv> [--batch <id>]   souhrn
 ```
 
-Ve vývoji se spouštějí přes `pnpm dev <příkaz>`, po sestavení (`pnpm build`)
-přes `node dist/cli.js <příkaz>`.
+Po instalaci z npm se volají jako `animbench <příkaz>`. Ze zdrojového kódu
+přes `pnpm dev <příkaz>`, po sestavení (`pnpm build`) přes
+`node dist/cli.js <příkaz>`. Verzi nástroje vypíše `animbench --version`.
 
 ### Jeden běh
 

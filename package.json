@@ -1,27 +1,49 @@
 {
   "name": "animbench",
   "version": "0.1.0",
-  "description": "CLI tool for measuring frame timing of web animations.",
-  "type": "module",
+  "description": "Measure frame timing and main-thread load of web animations in a real browser, on desktop or Android.",
+  "keywords": [
+    "animation",
+    "benchmark",
+    "performance",
+    "frame-rate",
+    "fps",
+    "jank",
+    "requestAnimationFrame",
+    "playwright",
+    "web-performance",
+    "cli"
+  ],
+  "homepage": "https://github.com/TomasDevs/animbench#readme",
+  "bugs": {
+    "url": "https://github.com/TomasDevs/animbench/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TomasDevs/animbench.git"
+  },
   "license": "MIT",
+  "author": "TomasDevs",
+  "type": "module",
   "engines": {
     "node": ">=20"
   },
   "bin": {
-    "animbench": "./dist/cli.js"
+    "animbench": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist/*.js"
   ],
   "scripts": {
     "dev": "tsx src/cli.ts",
     "build": "tsup",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "tsx --test test/*.test.ts",
-    "check": "pnpm typecheck && pnpm test"
+    "check": "pnpm typecheck && pnpm test",
+    "prepublishOnly": "pnpm check && pnpm build"
   },
   "dependencies": {
-    "playwright": "^1.49.0"
+    "playwright": "^1.62.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
