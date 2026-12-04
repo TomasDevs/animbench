@@ -18,7 +18,7 @@ import { DEFAULT_BROWSER, DEFAULT_TIMING } from "./types/config.js";
 import type { UniversalSettings } from "./probe/universal.js";
 import { throttlingFromArgs, universalFromArgs } from "./cli/universal-args.js";
 import { throttleCpu } from "./runner/cpu-throttling.js";
-import { installBrowser, isMissingBrowser, readOwnVersion } from "./cli/package-info.js";
+import { installBrowser, isMissingBrowser, readOwnVersion, toolVersion } from "./cli/package-info.js";
 import type { RunEnvironment, RunRecord } from "./types/record.js";
 
 function printGpuStatus(status: GpuStatus): void {
@@ -324,6 +324,7 @@ async function commandBatch(configPath: string): Promise<void> {
   const config = await loadConfig(configPath);
   const startedAt = Date.now();
 
+  console.log(`Tool:     animbench ${toolVersion()}`);
   console.log(`Target:   ${config.target.url}`);
   const universal = config.target.universal;
   console.log(

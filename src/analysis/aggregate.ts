@@ -110,6 +110,13 @@ export interface GroupAggregate {
   cpuThrottlingRate: number | null;
   /** Lowest and highest charge seen across the group's runs; null off battery data. */
   batteryPercent: { min: number; max: number } | null;
+  /**
+   * Versions of the tool that measured the group's runs, sorted; "unknown"
+   * for records written before the version was stored. Not part of the
+   * grouping, so a release that changes nothing measured does not split a
+   * series, but a mix stays visible.
+   */
+  toolVersions: string[];
   /** Parameter values shared by the runs in this group. */
   combination: Record<string, string>;
   /** Values from the page's meta shared across the group, for reference. */
@@ -276,6 +283,7 @@ export function aggregateRuns(
       cpuSampleIntervalMs: cpuSamplingOf(first),
       cpuThrottlingRate: first.cpuThrottlingRate ?? null,
       batteryPercent: batteryRange(groupRecords),
+      toolVersions: [...new Set(groupRecords.map((record) => record.toolVersion ?? "unknown"))].sort(),
       combination: first.combination,
       meta: validRecords[0]?.meta ?? {},
       runsTotal: groupRecords.length,

@@ -28,6 +28,16 @@ export function readOwnVersion(from: string = import.meta.url): string {
 }
 
 /**
+ * The version written to every run. A run started from a source checkout
+ * (through tsx, from the .ts files) may carry changes not yet released, so its
+ * version is marked "+source" rather than passed off as the published one.
+ */
+export function toolVersion(from: string = import.meta.url): string {
+  const version = readOwnVersion(from);
+  return fileURLToPath(from).endsWith(".ts") ? `${version}+source` : version;
+}
+
+/**
  * Playwright's CLI from the copy this tool depends on. A bare
  * `npx playwright install` would fetch the newest Playwright instead and could
  * download a browser build this copy does not launch.

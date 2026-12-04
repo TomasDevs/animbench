@@ -11,14 +11,14 @@ metodickou kapitolu práce.
 
 | oblast | stav |
 |---|---|
-| vydání | 0.1.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.1.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.1.0) |
+| vydání | 0.2.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.0); závěrečné měření běží na této verzi |
 | měření časování snímků | hotovo |
 | univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
 | snímky na displeji z trace | hotovo: metriky `moved…`, negativní kontrola ověřena; režii změří blok D10 v animbench-lab |
 | ořez na ustálené okno | hotovo |
 | vytížení procesoru (CDP) | hotovo, režie ověřena |
 | automatický záznam stroje a napájení | hotovo (macOS ověřen na stroji) |
-| testy | 177; prvních 97 ověřených mutacemi |
+| testy | 180; prvních 97 ověřených mutacemi |
 | pilotní měření | hotovo — 429 běhů, bez CPU vzorkování |
 | Android | hotovo, ověřeno na emulátoru — **čeká na skutečný telefon** |
 | zařízení a napájení v CSV, slučování sad | hotovo |
@@ -281,6 +281,17 @@ během. Běhy se záznamem a bez něj se nikdy nesdružují. Režii změří blo
 `d10-trace-overhead` v animbench-lab, s pravidlem stanoveným předem v plánu
 měření. Zpomalení procesoru (`browser.cpuThrottlingRate`) slouží jen
 k negativní kontrole a takové běhy se také sdružují zvlášť.
+
+### 15. Verze nástroje i prohlížeče jsou připnuté a zapsané u každého běhu
+
+Verze 0.1.0 deklarovala Playwright jako `^1.62.0`. Instalace z npm by tak
+v prosinci 2026 vzala Playwright 1.65 a s ním jiné sestavení Chromia než klon
+repozitáře se zámkem na 1.62.1. Od 0.2.0 je Playwright připnutý na přesnou
+verzi, takže daná verze animbench měří vždy stejným prohlížečem. Každý běh
+nese `toolVersion`; běh ze zdrojového kódu přes tsx ji označí příponou
+`+source`, protože může obsahovat nevydané změny. Verze nástroje skupiny
+neodděluje, aby vydání bez vlivu na měření nerozdělilo řadu, ale CSV uvádí
+všechny verze, které skupinu měřily.
 
 ---
 

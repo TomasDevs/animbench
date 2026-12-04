@@ -3,6 +3,9 @@ import type { Combination } from "../types/config.js";
 import type { RunEnvironment, RunRecord } from "../types/record.js";
 import type { UniversalSettings } from "../probe/universal.js";
 import type { SingleRunOutcome } from "./single-run.js";
+import { toolVersion } from "../cli/package-info.js";
+
+const TOOL_VERSION = toolVersion();
 
 export interface RecordContext {
   batchId: string;
@@ -29,6 +32,7 @@ export function buildRunRecord(
 ): RunRecord {
   const record: RunRecord = {
     schema: 1,
+    toolVersion: TOOL_VERSION,
     runId: randomUUID(),
     batchId: context.batchId,
     ...(context.batchSeed !== undefined ? { batchSeed: context.batchSeed } : {}),

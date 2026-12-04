@@ -104,6 +104,11 @@ export interface RunTrace {
 export interface RunRecord {
   /** Schema version, so older result files stay readable. */
   schema: 1;
+  /**
+   * Version of animbench that measured the run, "+source" when it ran from a
+   * source checkout. Absent in records written before 0.2.0.
+   */
+  toolVersion?: string;
   runId: string;
   batchId: string;
   /** Shuffle seed of the batch, so its ordering can be reproduced from data. */

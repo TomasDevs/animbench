@@ -47,10 +47,14 @@ pnpm exec playwright install chromium
 
 Vyžaduje Node 20 nebo novější.
 
-**Pro měření v práci použijte klon repozitáře.** `pnpm-lock.yaml` v něm drží
-přesnou verzi Playwrightu a tím i prohlížeče. Instalace z npm bere nejnovější
-kompatibilní Playwright, takže na dvou strojích by se mohl lišit prohlížeč.
-Verze prohlížeče se v obou případech zapisuje ke každému běhu.
+**Pro měření v práci uveďte verzi.** Například `npx animbench@0.2.0 batch
+config.json`, nebo klon repozitáře na značce `v0.2.0`. Od verze 0.2.0 je
+Playwright, a tím i sestavení Chromia, připnutý na přesnou verzi, takže obě
+cesty měří stejným prohlížečem na každém stroji. Ke každému běhu se zapisuje
+verze nástroje (`toolVersion`) i prohlížeče. Běh spuštěný ze zdrojového kódu
+přes `pnpm dev` nese verzi s příponou `+source`, protože může obsahovat
+nevydané změny. Pro měření ze zdrojového kódu proto použijte
+`pnpm build` a `node dist/cli.js`.
 
 ---
 
@@ -590,7 +594,8 @@ Důvody zahození:
 | `trace-incomplete` | v trace chybí značka startu, snímky nejde sladit s během |
 | `trace-data-loss` | Chromu se zaplnil buffer trace a část snímků chybí |
 
-Ke každému běhu se automaticky zapisuje i prostředí: verze prohlížeče, grafický
+Ke každému běhu se zapisuje verze nástroje (`toolVersion`, viz
+[Instalace](#instalace)) a automaticky i prostředí: verze prohlížeče, grafický
 renderer, skutečná velikost okna, model a procesor stroje, paměť, operační
 systém a **napájení před a po běhu** (síť či baterie a stav baterie). Napájení
 se čte mimo měřený úsek. `labels` v konfiguraci tak slouží jen k popisu účelu,
@@ -627,6 +632,7 @@ pak následují parametry matice, počty běhů a metriky.
 | sloupec | význam |
 |---|---|
 | `deviceModel`, `deviceCpu`, `deviceOs` | zařízení, na kterém se měřilo |
+| `toolVersion` | verze nástroje, které běhy skupiny měřily; víc verzí oddělených mezerou, `unknown` u záznamů starších než 0.2.0 |
 | `powerSource` | `ac` (síť), `battery`, nebo `unknown` |
 | `display` | hlavní displej podle systému, např. `DELL U2719D 2560x1440@60Hz` |
 | `batteryMin`, `batteryMax` | rozsah nabití baterie během běhů skupiny |
