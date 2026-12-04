@@ -7,8 +7,14 @@ it is ready, starts the run, and reads back raw `performance.now()` timestamps.
 All statistics are computed in Node afterwards, never inside the page being
 measured.
 
-The tool knows nothing about the page it measures. Any page that implements the
-[contract](#page-contract) can be benchmarked.
+The tool knows nothing about the page it measures. It works in two modes:
+
+- **Built-in probe.** The page implements the [contract](#page-contract): it
+  says when it is ready, starts on request and reports its own frame
+  timestamps. This is the precise mode, used for controlled experiments.
+- **Universal mode.** Any page, without changes. The tool inserts its own probe
+  before the page's scripts run and records frames for a fixed span. See
+  [Universal mode](#universal-mode).
 
 ## Requirements
 
@@ -27,6 +33,7 @@ pnpm exec playwright install chromium
 ```bash
 pnpm dev check-gpu                          # verify hardware acceleration
 pnpm dev run <url> [--out runs.ndjson] [--cpu] [--android]
+pnpm dev run <url> --universal [--duration 10000] [--settle 1000]
 pnpm dev batch config.json                  # full parameter matrix
 pnpm dev aggregate runs.ndjson... summary.csv [--batch <id>]
 ```
@@ -53,6 +60,9 @@ The matrix expands into every combination; values are passed to the page as
 query parameters and recorded with each run. Runs are shuffled with a recorded
 seed, and warm-up runs are discarded.
 
+Adding `"universal": true` to `target` measures the page in universal mode, or
+`"universal": { "durationMs": 20000, "settleMs": 2000 }` with other settings.
+
 ## Page contract
 
 The page exposes five values on `window`:
@@ -70,12 +80,37 @@ the idle refresh rate the page measures, not from a fixed 16.7 ms. A page whose
 load ramps up may declare `meta.steadyStateFromMs` / `steadyStateToMs`, and
 metrics are then computed from that window only.
 
+## Universal mode
+
+```bash
+pnpm dev run https://example.com/ --universal
+```
+
+Before the run the tool measures the display's idle refresh rate on a blank
+page. It then inserts a probe that runs before any of the page's own scripts,
+waits for the load event plus `--settle` milliseconds (default 1000), and
+records `requestAnimationFrame` timestamps for `--duration` milliseconds
+(default 10000). From there on the run is processed exactly like one with a
+built-in probe.
+
+What it cannot know about the page:
+
+- when an animation ramps up, so there is no steady-state window: the whole
+  recorded span counts
+- what the page is doing at all: it measures whatever happens on screen, and
+  nothing is scrolled or clicked
+- the idle rate on the page itself, which may animate from its first frame;
+  the baseline comes from a blank page instead
+
+Universal runs are never grouped with built-in runs, nor with universal runs of
+another length or another page.
+
 ## Output
 
 - **NDJSON** — one line per run with raw timestamps, CPU samples, the machine,
   its power state and, for discarded runs, the reason.
-- **CSV** — one row per combination and device, merging any number of NDJSON
-  files: frame-interval percentiles, frames over budget, achieved vs. achievable
+- **CSV** — one row per combination, device and probe, merging any number of
+  NDJSON files: frame-interval percentiles, frames over budget, achieved vs. achievable
   refresh rate, main-thread and process CPU shares, and GPU utilisation read
   from the operating system (whole GPU on macOS, the browser's GPU process on
   Windows).

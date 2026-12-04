@@ -5,8 +5,14 @@ viditelném okně prohlížeče, počká, až ohlásí připravenost, spustí m�
 a odečte surová časová razítka. Statistiky se počítají až v Node — nikdy ve
 stránce, která se měří.
 
-Nástroj neví nic o konkrétní aplikaci. Funguje proti jakékoli stránce, která
-splní [kontrakt](#kontrakt).
+Nástroj neví nic o konkrétní aplikaci a pracuje ve dvou režimech:
+
+- **Režim s vestavěnou sondou.** Stránka splňuje [kontrakt](#kontrakt): sama
+  ohlásí připravenost, na pokyn spustí běh a předá vlastní časová razítka.
+  Přesnější režim, určený pro řízené experimenty.
+- **Univerzální režim.** Jakákoli stránka bez úprav. Nástroj vloží vlastní
+  sondu ještě před spuštěním kódu stránky a zaznamená pevně dlouhý úsek. Viz
+  [Univerzální režim](#univerzální-režim).
 
 ---
 
@@ -43,6 +49,7 @@ kompozitoru, kterou měření zkoumá.
 ```
 animbench check-gpu                                       ověří akceleraci
 animbench run <adresa> [--out <soubor.ndjson>] [--cpu]    jeden běh
+animbench run <adresa> --universal [--duration <ms>] [--settle <ms>]   libovolná stránka
 animbench batch <config.json>                             matice kombinací
 animbench aggregate <soubor.ndjson>... <soubor.csv> [--batch <id>]   souhrn
 ```
@@ -63,6 +70,14 @@ nebo důvod, proč běh neprošel. S `--out` zapíše výsledek do souboru NDJSO
 
 Přijímá i cestu k lokálnímu souboru včetně query parametrů. S `--cpu` se během
 běhu vzorkuje i čas procesoru (viz [Vytížení procesoru](#vytížení-procesoru)).
+
+Stránku, která kontrakt nesplňuje, změří přepínač `--universal`:
+
+```bash
+pnpm dev run https://example.com/ --universal --duration 10000 --settle 1000
+```
+
+Podrobnosti v kapitole [Univerzální režim](#univerzální-režim).
 
 ### Dávka
 
@@ -105,7 +120,8 @@ pnpm dev aggregate mac.ndjson telefon.ndjson results/vse.csv
 Běhy z různých zařízení, displejů, s různým napájením nebo s různým vzorkováním procesoru
 se přitom nikdy nezprůměrují dohromady: každá kombinace dostane vlastní řádek pro
 každé zařízení, pro provoz v síti i na baterii a pro běhy se vzorkováním i bez
-něj. Díky tomu lze snímky měřit v dávce bez vzorkování a vytížení procesoru
+něj. Totéž platí pro režim měření: běhy s vestavěnou sondou a univerzální běhy
+mají vždy samostatné řádky. Díky tomu lze snímky měřit v dávce bez vzorkování a vytížení procesoru
 v samostatné dávce se stejnou maticí, a výsledky obou sloučit do jedné tabulky.
 
 Soubor NDJSON se zapisuje přidáváním na konec, takže může obsahovat víc dávek.
@@ -146,6 +162,7 @@ u opakovaného měření zprůměruje nesouvisející běhy.
 |---|---|
 | `url` | adresa měřené stránky; relativní cesta se vyhodnotí vůči konfiguračnímu souboru |
 | `matrix` | názvy parametrů a jejich hodnoty |
+| `universal` | vynechané: režim s vestavěnou sondou; `true`: univerzální režim s výchozím nastavením; objekt `{ "durationMs", "settleMs" }`: univerzální režim s vlastním nastavením |
 
 Z matice vznikne kartézský součin: příklad výše dá 2 × 3 = 6 kombinací. Hodnoty
 se předají stránce jako parametry v adrese a zapíší se ke každému běhu jako
@@ -387,6 +404,68 @@ přepočítat bez nového měření.
 
 ---
 
+## Univerzální režim
+
+Měří stránku, která o nástroji nic neví: cizí web, produkční aplikaci nebo
+ukázku z dokumentace knihovny.
+
+```bash
+pnpm dev run https://example.com/ --universal
+```
+
+V dávce stačí do `target` doplnit `"universal": true`:
+
+```json
+{
+  "target": {
+    "url": "https://example.com/",
+    "universal": { "durationMs": 10000, "settleMs": 1000 }
+  },
+  "output": { "ndjsonPath": "results/web.ndjson", "csvPath": "results/web.csv" }
+}
+```
+
+| nastavení | přepínač | výchozí | význam |
+|---|---|---:|---|
+| `durationMs` | `--duration` | 10000 | jak dlouho se zaznamenávají snímky; nejméně 1000 ms |
+| `settleMs` | `--settle` | 1000 | prodleva po události `load`, než záznam začne |
+
+Průběh jednoho běhu:
+
+1. Nástroj načte prázdnou stránku a na ní po jednu sekundu změří klidovou
+   obnovovací frekvenci, stejným postupem jako sonda v animbench-lab.
+2. Zaregistruje sondu, která se spustí v měřené stránce dřív než její vlastní
+   skripty.
+3. Načte měřenou stránku. Sonda počká na událost `load` a na `settleMs`,
+   aby se do měření nepočítalo načítání písem, obrázků a hydratace.
+4. Nástroj spustí záznam. Sonda po dobu `durationMs` ukládá časová razítka
+   z `requestAnimationFrame` do předem alokovaného bufferu a nic nepočítá.
+5. Dál se běh zpracuje stejně jako běh s vestavěnou sondou: kontrola výsledku,
+   pravidla zahození, záznam do NDJSON, metriky a CSV.
+
+Sonda používá vlastní klíče (`__animbench…`), takže nekoliduje se stránkou,
+která kontrakt náhodou implementuje sama. Měří jen hlavní dokument, ne vložené
+rámce. Po běhu se ze stránky zase odregistruje.
+
+**Co univerzální režim neumí:**
+
+- **Ustálené okno.** Nástroj neví, kdy se animace rozjíždí, takže se počítá
+  celý zaznamenaný úsek.
+- **Interakci.** Měří se jen to, co stránka dělá sama. Nic se neposouvá ani
+  neklikne. Cookie lišta nebo jiný překryv zůstane na obrazovce.
+- **Klid na samotné stránce.** Stránka se může hýbat od prvního snímku, proto
+  se klidová frekvence měří na prázdné stránce. Rozpočet na snímek tak vychází
+  z displeje, ne z dané stránky.
+
+Pro srovnání technik proto zůstává přesnější režim s vestavěnou sondou.
+Univerzální režim slouží k orientačnímu měření reálných stránek.
+
+Univerzální běhy se seskupují i podle adresy stránky bez parametrů, takže dva
+různé weby bez parametrů nikdy neskončí v jednom řádku. Běhy s jinou délkou
+záznamu nebo prodlevou se také nesdružují.
+
+---
+
 ## Výstupy
 
 ### NDJSON
@@ -419,6 +498,9 @@ ne k zápisu hardwaru, který by šlo zadat chybně.
 `stale-build` obvykle znamená, že server posílá starší sestavení — pomůže
 přebuildovat nebo restartovat.
 
+Univerzální běh nese navíc pole `universal` s nastavením (`durationMs`,
+`settleMs`) a v `meta` hodnotu `probe: "universal"`.
+
 ### CSV
 
 Jeden řádek na kombinaci a zařízení. První sloupce popisují podmínky měření,
@@ -431,6 +513,9 @@ pak následují parametry matice, počty běhů a metriky.
 | `display` | hlavní displej podle systému, např. `DELL U2719D 2560x1440@60Hz` |
 | `batteryMin`, `batteryMax` | rozsah nabití baterie během běhů skupiny |
 | `cpuSampleIntervalMs` | interval vzorkování procesoru; prázdné, když se nevzorkovalo |
+| `probe` | `built-in` (vestavěná sonda) nebo `universal` |
+| `probeDurationMs`, `probeSettleMs` | nastavení univerzálního režimu; u vestavěné sondy prázdné |
+| `page` | adresa stránky bez parametrů; jen u univerzálního režimu |
 
 | sloupec | význam |
 |---|---|

@@ -1,6 +1,6 @@
 # animbench — stav nástroje a metodická rozhodnutí
 
-Stav k 8. 10. 2026. Jak nástroj používat, popisuje [návod](navod.md). Tento
+Stav k 4. 12. 2026. Jak nástroj používat, popisuje [návod](navod.md). Tento
 dokument zaznamenává, **proč** je nástroj takový, jaký je: každé metodické
 rozhodnutí spolu s měřením, které k němu vedlo. Slouží jako podklad pro
 metodickou kapitolu práce.
@@ -12,10 +12,11 @@ metodickou kapitolu práce.
 | oblast | stav |
 |---|---|
 | měření časování snímků | hotovo |
+| univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
 | ořez na ustálené okno | hotovo |
 | vytížení procesoru (CDP) | hotovo, režie ověřena |
 | automatický záznam stroje a napájení | hotovo (macOS ověřen na stroji) |
-| testy | 97, ověřené mutacemi |
+| testy | 143; prvních 97 ověřených mutacemi |
 | pilotní měření | hotovo — 429 běhů, bez CPU vzorkování |
 | Android | hotovo, ověřeno na emulátoru — **čeká na skutečný telefon** |
 | zařízení a napájení v CSV, slučování sad | hotovo |
@@ -144,6 +145,40 @@ samy a napájení (síť či baterie a stav baterie) se čte před každým běh
 něm, mimo měřený úsek. Notebooky na baterii omezují výkon, takže napájení je
 podmínka měření, ne detail stroje.
 
+### 12. Univerzální režim vkládá sondu, která plní tentýž kontrakt
+
+Nástroj měl od počátku měřit i stránky, které kontrakt nevystavují. Sonda se
+proto vkládá do stránky před spuštěním jejího vlastního kódu (Playwright
+`addInitScript`) a sama implementuje kontrakt pod vlastními klíči
+(`__animbenchReady` atd.). Vše od odečtení výsledku dál, tedy kontrola,
+pravidla zahození, záznam, metriky i souhrn, je pro oba režimy společné.
+Univerzální režim tak nemá vlastní výpočetní cestu, která by se mohla od té
+ověřené lišit.
+
+Dílčí rozhodnutí:
+
+- **Klidová frekvence z prázdné stránky.** Cizí stránka se může hýbat od
+  prvního snímku a klidová smyčka puštěná souběžně s jejími animacemi by
+  klidová nebyla. Měří se proto na prázdné stránce ve stejném okně těsně před
+  během, stejným postupem jako v animbench-lab (medián rozestupů za sekundu,
+  přichycení ke známé frekvenci do 10 %).
+- **Prodleva po načtení.** Záznam začíná až `settleMs` po události `load`
+  (výchozí 1 s), aby se do něj nepočítalo načítání písem a obrázků.
+- **Pevná délka záznamu** místo ustáleného okna. Nástroj neví, jak stránka své
+  animace rozjíždí.
+- **Sonda je v kódu uložená jako text**, ne jako funkce. Playwright funkci
+  převádí na text metodou `toString()` a esbuild (přes tsx i tsup) do ní
+  přidává pomocnou funkci `__name`, která ve stránce neexistuje.
+- **Oddělené seskupování.** Univerzální běhy mají jiný měřený úsek a jinak
+  získanou klidovou frekvenci, proto se nikdy nesdružují s běhy s vestavěnou
+  sondou. Navíc se seskupují i podle adresy stránky, protože dvě cizí stránky
+  obvykle nemají žádné parametry, podle kterých by se rozlišily.
+
+Ověření: testovací stránka s CSS animací bez kontraktu dala při 300 prvcích
+60 snímků za sekundu a při 8000 prvcích 20. Sonda tedy propad zachytí. Stránka
+MDN se změřila bez úprav. Pro měření v práci se používá režim s vestavěnou
+sondou; univerzální režim rozšiřuje použitelnost nástroje.
+
 ---
 
 ## Pilotní měření (září 2026)
@@ -220,6 +255,10 @@ nejhorší procento snímků už na 48 %.
   čísla se ale mohou lišit od běžného prohlížeče.
 - **Záznam napájení na Windows a Linuxu** je ověřený jen na ukázkových výstupech,
   ne na skutečném stroji.
+- **Univerzální režim nezná stránku.** Měří pevný úsek bez ustáleného okna,
+  stránku neposouvá ani s ní nepracuje a klidovou frekvenci bere z prázdné
+  stránky. Výsledky jsou orientační a se závěry z režimu s vestavěnou sondou
+  se nesrovnávají.
 
 ---
 
