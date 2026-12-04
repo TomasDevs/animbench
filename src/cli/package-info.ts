@@ -47,13 +47,70 @@ export function playwrightCliPath(): string {
   return join(dirname(require.resolve("playwright/package.json")), "cli.js");
 }
 
+/**
+ * Drops the one warning Playwright prints whenever its CLI runs from the npx
+ * cache: it advises installing a project's dependencies first, which does not
+ * apply when animbench itself is the project and installs through its own
+ * Playwright. Every other line passes through, other boxed warnings (such as
+ * missing system libraries) included. Fed line by line; a box is held back
+ * until it closes, then either dropped whole or passed on whole.
+ */
+export class NpxWarningFilter {
+  #box: string[] | null = null;
+
+  constructor(private readonly write: (line: string) => void) {}
+
+  line(text: string): void {
+    if (this.#box) {
+      this.#box.push(text);
+      if (text.startsWith("\u255A")) this.#flush();
+      return;
+    }
+    if (text.startsWith("\u2554")) {
+      this.#box = [text];
+      return;
+    }
+    this.write(text);
+  }
+
+  /** Passes on a box that never closed rather than losing it. */
+  end(): void {
+    if (this.#box) this.#box.forEach((line) => this.write(line));
+    this.#box = null;
+  }
+
+  #flush(): void {
+    const box = this.#box ?? [];
+    this.#box = null;
+    if (box.some((line) => line.includes("running 'npx playwright install' without first"))) return;
+    box.forEach((line) => this.write(line));
+  }
+}
+
 export function installBrowser(): Promise<number> {
+  const playwright = JSON.parse(
+    readFileSync(join(dirname(playwrightCliPath()), "package.json"), "utf8"),
+  ) as { version: string };
+  console.log(`Installing Chromium for animbench ${readOwnVersion()} (Playwright ${playwright.version})`);
+
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [playwrightCliPath(), "install", "chromium"], {
-      stdio: "inherit",
+      stdio: ["inherit", "inherit", "pipe"],
+    });
+    const filter = new NpxWarningFilter((line) => process.stderr.write(`${line}\n`));
+    let pending = "";
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      const lines = (pending + chunk).split("\n");
+      pending = lines.pop() ?? "";
+      lines.forEach((line) => filter.line(line));
     });
     child.on("error", reject);
-    child.on("exit", (code) => resolve(code ?? 1));
+    child.on("close", (code) => {
+      if (pending) filter.line(pending);
+      filter.end();
+      resolve(code ?? 1);
+    });
   });
 }
 

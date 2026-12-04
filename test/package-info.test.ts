@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
-import { isMissingBrowser, playwrightCliPath, readOwnVersion, toolVersion } from "../src/cli/package-info.js";
+import { NpxWarningFilter, isMissingBrowser, playwrightCliPath, readOwnVersion, toolVersion } from "../src/cli/package-info.js";
 import { buildRunRecord } from "../src/runner/build-record.js";
 import { aggregateRuns } from "../src/analysis/aggregate.js";
 import { buildCsv } from "../src/output/csv.js";
@@ -78,4 +78,31 @@ test("versions do not split a group but are listed in the CSV", () => {
   const [header, row] = buildCsv(groups).split("\n");
   const column = (header as string).split(",").indexOf("toolVersion");
   assert.equal((row as string).split(",")[column], "0.2.0 unknown");
+});
+
+function box(...lines: string[]): string[] {
+  return ["\u2554\u2550\u2557", ...lines.map((line) => `\u2551${line}\u2551`), "\u255A\u2550\u255D"];
+}
+
+function filtered(lines: string[], close = true): string[] {
+  const out: string[] = [];
+  const filter = new NpxWarningFilter((line) => out.push(line));
+  lines.forEach((line) => filter.line(line));
+  if (close) filter.end();
+  return out;
+}
+
+test("the npx warning is dropped, everything around it kept", () => {
+  const warning = box("WARNING: It looks like you are running 'npx playwright install' without first", "installing your project's dependencies.");
+  assert.deepEqual(filtered(["before", ...warning, "Downloading Chromium"]), ["before", "Downloading Chromium"]);
+});
+
+test("other boxed warnings pass through whole", () => {
+  const missing = box("Host system is missing dependencies to run browsers.");
+  assert.deepEqual(filtered(missing), missing);
+});
+
+test("a box cut off by the end of output is not lost", () => {
+  const open = box("something").slice(0, 2);
+  assert.deepEqual(filtered(open), open);
 });
