@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { DEFAULT_UNIVERSAL, type UniversalSettings } from "../probe/universal.js";
 import {
   DEFAULT_BATCH,
   DEFAULT_BROWSER,
@@ -136,6 +137,28 @@ function resolveTargetUrl(url: string, configPath: string | undefined): string {
   return fileUrl.toString();
 }
 
+/**
+ * `true` takes the defaults; an object may override either setting. The
+ * recording span has a floor of one second, below which too few frames remain
+ * for the percentiles to mean anything.
+ */
+function parseUniversal(value: unknown): { universal?: UniversalSettings } {
+  if (value === undefined || value === false) return {};
+  if (value === true) return { universal: { ...DEFAULT_UNIVERSAL } };
+  const source = asRecord(value, "target.universal");
+  for (const key of Object.keys(source)) {
+    if (key !== "durationMs" && key !== "settleMs") {
+      throw new ConfigError(`target.universal.${key} is not a setting; use durationMs or settleMs`);
+    }
+  }
+  return {
+    universal: {
+      durationMs: parseCount(source["durationMs"], "target.universal.durationMs", DEFAULT_UNIVERSAL.durationMs, 1000),
+      settleMs: parseCount(source["settleMs"], "target.universal.settleMs", DEFAULT_UNIVERSAL.settleMs, 0),
+    },
+  };
+}
+
 function parseBoolean(value: unknown, path: string, fallback: boolean): boolean {
   if (value === undefined) return fallback;
   if (typeof value !== "boolean") throw new ConfigError(`${path} must be true or false`);
@@ -231,7 +254,7 @@ export function parseConfig(raw: unknown, configPath?: string): BenchConfig {
   const labels = parseLabels(root["labels"]);
 
   return {
-    target: { url, matrix: parseMatrix(target["matrix"]) },
+    target: { url, matrix: parseMatrix(target["matrix"]), ...parseUniversal(target["universal"]) },
     timing: {
       readyTimeoutMs: parseDuration(timing["readyTimeoutMs"], "timing.readyTimeoutMs", DEFAULT_TIMING.readyTimeoutMs),
       runTimeoutMs: parseDuration(timing["runTimeoutMs"], "timing.runTimeoutMs", DEFAULT_TIMING.runTimeoutMs),

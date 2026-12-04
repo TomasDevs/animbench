@@ -175,7 +175,13 @@ export async function runBatch(
           }
           let outcome: SingleRunOutcome;
           try {
-            outcome = await measureOnce(page, run.url, config.timing, gpuReader);
+            outcome = await measureOnce(
+              page,
+              run.url,
+              config.timing,
+              gpuReader,
+              config.target.universal ? { universal: config.target.universal } : {},
+            );
           } catch (error) {
             const detail = error instanceof Error ? error.message : String(error);
             if (isFatalBrowserError(detail)) {
@@ -209,6 +215,7 @@ export async function runBatch(
               },
               warmup: run.warmup,
               ...(config.labels ? { labels: config.labels } : {}),
+              ...(config.target.universal ? { universal: config.target.universal } : {}),
               recordedAt: new Date().toISOString(),
             },
             outcome,

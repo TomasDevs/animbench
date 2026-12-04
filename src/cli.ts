@@ -281,6 +281,12 @@ async function commandBatch(configPath: string): Promise<void> {
   const startedAt = Date.now();
 
   console.log(`Target:   ${config.target.url}`);
+  const universal = config.target.universal;
+  console.log(
+    universal
+      ? `Probe:    universal, ${universal.durationMs} ms recorded, ${universal.settleMs} ms after the load event`
+      : "Probe:    built into the page",
+  );
   console.log(`Output:   ${config.output.ndjsonPath}`);
   console.log("");
 

@@ -1,3 +1,5 @@
+import type { UniversalSettings } from "../probe/universal.js";
+
 /**
  * Addresses and parameter names come from outside; the tool has no built-in
  * knowledge of any application, technique or scene. Parameter values are
@@ -19,6 +21,11 @@ export interface TargetConfig {
   url: string;
   /** Cartesian product defines the runs; empty means one run of the bare URL. */
   matrix: ParameterMatrix;
+  /**
+   * Set to measure a page without the contract: the tool inserts its own probe
+   * and records a fixed span. Absent means the page's built-in probe is read.
+   */
+  universal?: UniversalSettings;
 }
 
 export interface TimingConfig {

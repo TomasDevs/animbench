@@ -165,3 +165,24 @@ test("power rules are validated", () => {
   rejects({ ...minimal, batch: { requirePowerSource: "mains" } }, "requirePowerSource");
   rejects({ ...minimal, batch: { minBatteryPercent: 120 } }, "cannot exceed 100");
 });
+
+test("the built-in probe is the default", () => {
+  assert.equal(parseConfig(minimal).target.universal, undefined);
+  assert.equal(parseConfig({ ...minimal, target: { ...minimal.target, universal: false } }).target.universal, undefined);
+});
+
+test("universal mode takes defaults from true and overrides from an object", () => {
+  const withDefaults = parseConfig({ ...minimal, target: { ...minimal.target, universal: true } });
+  assert.deepEqual(withDefaults.target.universal, { durationMs: 10_000, settleMs: 1_000 });
+
+  const custom = parseConfig({ ...minimal, target: { ...minimal.target, universal: { durationMs: 20_000 } } });
+  assert.deepEqual(custom.target.universal, { durationMs: 20_000, settleMs: 1_000 });
+});
+
+test("universal settings are validated", () => {
+  const withUniversal = (universal: unknown) => ({ ...minimal, target: { ...minimal.target, universal } });
+  rejects(withUniversal({ durationMs: 500 }), "at least 1000");
+  rejects(withUniversal({ settleMs: -1 }), "at least 0");
+  rejects(withUniversal({ duration: 5000 }), "durationMs or settleMs");
+  rejects(withUniversal("yes"), "must be an object");
+});
