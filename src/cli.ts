@@ -80,6 +80,7 @@ async function commandRun(
   ndjsonPath?: string,
   sampleCpu = false,
   universal?: UniversalSettings,
+  traceFrames = false,
 ): Promise<void> {
   const url = resolveTarget(target);
   const batchId = randomUUID();
@@ -98,9 +99,11 @@ async function commandRun(
     const outcome = await withTarget({ ...targetOptions, appUrl: url }, async (device) => {
       const { page } = device;
       const base = await readEnvironment(device, DEFAULT_BROWSER.viewport);
-      const timing = sampleCpu
-        ? { ...DEFAULT_TIMING, cpuSampleIntervalMs: RUN_CPU_SAMPLE_INTERVAL_MS }
-        : DEFAULT_TIMING;
+      const timing = {
+        ...DEFAULT_TIMING,
+        ...(sampleCpu ? { cpuSampleIntervalMs: RUN_CPU_SAMPLE_INTERVAL_MS } : {}),
+        ...(traceFrames ? { traceFrames: true } : {}),
+      };
       const gpu = await openForBatch(device.kind, sampleCpu, page.context().browser());
       const powerStart = await device.readPower();
       const measured = await measureOnce(page, url, timing, gpu.reader, universal ? { universal } : {}).finally(
@@ -136,6 +139,7 @@ async function commandRun(
         environment: outcome.environment,
         warmup: false,
         ...(universal ? { universal } : {}),
+        ...(traceFrames ? { traceFrames: true } : {}),
         recordedAt: new Date().toISOString(),
       },
       outcome.measured,
@@ -156,6 +160,21 @@ async function commandRun(
           `(${result.baseline.refreshRateHz.toFixed(1)} Hz)`,
       );
       console.log(`Meta:          ${JSON.stringify(result.meta)}`);
+
+      const trace = outcome.measured.trace;
+      if (trace) {
+        const states = new Map<string, number>();
+        for (const state of trace.frames.state) states.set(state, (states.get(state) ?? 0) + 1);
+        const span = result.endTime - result.startTime;
+        console.log(
+          `Compositor:    ${trace.frames.begin.length} frames ` +
+            `(${((trace.frames.begin.length / span) * 1000).toFixed(1)}/s, whole run), ` +
+            `trace ${(trace.bytes / 1e6).toFixed(1)} MB`,
+        );
+        for (const [state, count] of [...states].sort((a, b) => b[1] - a[1])) {
+          console.log(`               ${state} ${count}`);
+        }
+      }
 
       const samples = outcome.measured.cpuSamples;
       if (samples && samples.length >= 2) {
@@ -412,7 +431,7 @@ async function main(): Promise<void> {
     if (!target) {
       console.log(
         "Usage: animbench run <url-or-file> [--out <file.ndjson>] [--cpu] [--android [--serial <id>]]\n" +
-          "                     [--universal [--duration <ms>] [--settle <ms>]]",
+          "                     [--universal [--duration <ms>] [--settle <ms>]] [--trace]",
       );
       process.exitCode = 1;
       return;
@@ -430,7 +449,14 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    await commandRun(target, targetFromArgs(rest), ndjsonPath, rest.includes("--cpu"), universal);
+    await commandRun(
+      target,
+      targetFromArgs(rest),
+      ndjsonPath,
+      rest.includes("--cpu"),
+      universal,
+      rest.includes("--trace"),
+    );
     return;
   }
 
@@ -463,6 +489,7 @@ async function main(): Promise<void> {
   console.log("  check-gpu                          verify hardware acceleration");
   console.log("  run <url-or-file> [--out <file>] [--cpu]   measure a single run");
   console.log("      [--universal [--duration <ms>] [--settle <ms>]]   any page, without the contract");
+  console.log("      [--trace]                      record the frames the compositor produced");
   console.log("  batch <config.json>                measure a matrix of combinations");
   console.log("  aggregate <file.ndjson>... <file.csv> [--batch <id>]   summarise recorded runs");
   console.log("  --version                          print the version");

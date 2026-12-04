@@ -3,6 +3,7 @@ import type { Combination } from "./config.js";
 import type { Capabilities } from "../diagnostics/capabilities.js";
 import type { HostInfo, PowerState } from "../diagnostics/host.js";
 import type { UniversalSettings } from "../probe/universal.js";
+import type { CompositorFrames } from "../trace/compositor-frames.js";
 
 export type DiscardReason =
   | "warmup"
@@ -14,7 +15,9 @@ export type DiscardReason =
   | "navigation-error"
   | "refresh-mismatch"
   | "too-few-frames"
-  | "power-changed";
+  | "power-changed"
+  | "trace-incomplete"
+  | "trace-data-loss";
 
 export interface RunEnvironment {
   browser: string | null;
@@ -82,6 +85,20 @@ export interface CpuSample {
  * One line of the NDJSON output. Timestamps stay raw: everything derived is
  * computed later in Node, so nothing but reading burdens the measured thread.
  */
+/** What a traced run kept from its trace. */
+export interface RunTrace {
+  categories: string[];
+  /** Size of the trace as read, before anything was filtered out. */
+  bytes: number;
+  /** Trace clock minus page clock, in ms. */
+  clockOffsetMs: number;
+  rendererPid: number;
+  /** FORKED frames left out, counted so their absence is visible. */
+  forkedFrames: number;
+  /** Every frame from the start of the run, on the page clock. */
+  frames: CompositorFrames;
+}
+
 export interface RunRecord {
   /** Schema version, so older result files stay readable. */
   schema: 1;
@@ -127,6 +144,13 @@ export interface RunRecord {
    * baseline from a blank document, so it is never grouped with built-in runs.
    */
   universal?: UniversalSettings;
+  /**
+   * Set whenever the run was configured to record a trace, failed runs
+   * included. Tracing has a cost of its own, so traced and untraced runs are
+   * kept apart during aggregation, like sampled and unsampled ones.
+   */
+  traceFrames?: boolean;
+  trace?: RunTrace;
 
   environment: RunEnvironment;
   labels?: Record<string, string>;

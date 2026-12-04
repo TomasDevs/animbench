@@ -34,6 +34,12 @@ export interface TimingConfig {
   cooldownMs: number;
   /** Interval of CPU sampling during a run; absent or 0 turns it off. */
   cpuSampleIntervalMs?: number;
+  /**
+   * Records a trace during each run and keeps the frames the compositor
+   * produced. The probe only sees the main thread, which misses frames that
+   * compositor animations still deliver to the display.
+   */
+  traceFrames?: boolean;
 }
 
 export interface BatchConfig {

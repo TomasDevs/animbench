@@ -216,6 +216,7 @@ export async function runBatch(
               warmup: run.warmup,
               ...(config.labels ? { labels: config.labels } : {}),
               ...(config.target.universal ? { universal: config.target.universal } : {}),
+              ...(config.timing.traceFrames ? { traceFrames: true } : {}),
               recordedAt: new Date().toISOString(),
             },
             outcome,

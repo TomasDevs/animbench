@@ -18,6 +18,7 @@ export interface RecordContext {
   labels?: Record<string, string>;
   /** Set for runs measured by the tool's own probe. */
   universal?: UniversalSettings;
+  traceFrames?: boolean;
   recordedAt: string;
 }
 
@@ -42,6 +43,7 @@ export function buildRunRecord(
   if (context.labels) record.labels = context.labels;
   if (context.cpuSampleIntervalMs) record.cpuSampleIntervalMs = context.cpuSampleIntervalMs;
   if (context.universal) record.universal = context.universal;
+  if (context.traceFrames) record.traceFrames = true;
 
   if (!outcome.ok) {
     record.discardReason = outcome.reason;
@@ -58,6 +60,7 @@ export function buildRunRecord(
   record.overflowed = result.overflowed;
   if (outcome.cpuSamples) record.cpuSamples = outcome.cpuSamples;
   if (outcome.gpuIdleUtilization !== undefined) record.gpuIdleUtilization = outcome.gpuIdleUtilization;
+  if (outcome.trace) record.trace = outcome.trace;
 
   if (context.warmup) {
     record.discardReason = "warmup";

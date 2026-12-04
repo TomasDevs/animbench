@@ -259,6 +259,7 @@ export function parseConfig(raw: unknown, configPath?: string): BenchConfig {
       readyTimeoutMs: parseDuration(timing["readyTimeoutMs"], "timing.readyTimeoutMs", DEFAULT_TIMING.readyTimeoutMs),
       runTimeoutMs: parseDuration(timing["runTimeoutMs"], "timing.runTimeoutMs", DEFAULT_TIMING.runTimeoutMs),
       cooldownMs: parseDuration(timing["cooldownMs"], "timing.cooldownMs", DEFAULT_TIMING.cooldownMs),
+      ...(parseBoolean(timing["traceFrames"], "timing.traceFrames", false) ? { traceFrames: true } : {}),
       ...(timing["cpuSampleIntervalMs"] !== undefined
         ? {
             cpuSampleIntervalMs: parseDuration(

@@ -1,0 +1,182 @@
+/**
+ * Frames as the compositor produced them, read from a Chrome trace.
+ *
+ * The built-in probe counts requestAnimationFrame callbacks on the main thread.
+ * A technique that hands its animation to the compositor (CSS transitions and
+ * keyframes, the Web Animations API) keeps moving the picture in frames the main
+ * thread misses, so the probe can report 41 frames per second while the display
+ * receives 60. The trace records every frame the renderer's compositor began,
+ * with its outcome, which is what the viewer sees.
+ *
+ * Only three categories are recorded: `benchmark` carries PipelineReporter,
+ * `disabled-by-default-devtools.timeline.frame` the frame bookkeeping behind
+ * it, and `blink.user_timing` the anchor mark that ties the trace clock to
+ * `performance.now()`. A full timeline trace runs to hundreds of megabytes and
+ * overflows its buffer on heavy scenes.
+ */
+
+export const TRACE_CATEGORIES = [
+  "benchmark",
+  "disabled-by-default-devtools.timeline.frame",
+  "blink.user_timing",
+] as const;
+
+/** performance.mark() name set right before the run starts. */
+export const ANCHOR_MARK = "animbench-anchor";
+
+/**
+ * Columns rather than an array of objects: a run holds over a thousand frames,
+ * and NDJSON repeats every key of every object.
+ */
+export interface CompositorFrames {
+  /** When the frame began, on the page clock (ms), like the probe's timestamps. */
+  begin: number[];
+  /** When its pipeline ended, which for a presented frame is presentation; null if not seen. */
+  end: (number | null)[];
+  /** PipelineReporter state, e.g. STATE_PRESENTED_ALL or STATE_DROPPED. */
+  state: string[];
+  /** The frame advanced an animation running on the compositor. */
+  compositorAnimation: boolean[];
+  /** The frame advanced an animation driven from the main thread. */
+  mainAnimation: boolean[];
+}
+
+export interface TraceExtraction {
+  frames: CompositorFrames;
+  /** Trace clock minus page clock, in ms. */
+  clockOffsetMs: number;
+  /** Renderer process the anchor came from; only its frames are kept. */
+  rendererPid: number;
+  /** Frames of type FORKED, left out: they duplicate a frame already counted. */
+  forkedFrames: number;
+}
+
+interface TraceEvent {
+  name?: string;
+  cat?: string;
+  ph?: string;
+  pid?: number;
+  ts?: number;
+  id?: string | number;
+  id2?: { local?: string; global?: string };
+  args?: {
+    frame_reporter?: {
+      state?: string;
+      frame_type?: string;
+      has_compositor_animation?: boolean;
+      has_main_animation?: boolean;
+    };
+  };
+}
+
+/** The Chrome JSON writer puts one event per line, each followed by a comma. */
+function parseLine(line: string): TraceEvent | null {
+  const trimmed = line.trim().replace(/,$/, "");
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    return JSON.parse(trimmed) as TraceEvent;
+  } catch {
+    return null;
+  }
+}
+
+function asyncKey(event: TraceEvent): string {
+  const id = event.id2?.local ?? event.id2?.global ?? event.id ?? "";
+  return `${event.pid}:${String(id)}`;
+}
+
+/**
+ * Collects the few lines that matter while the trace streams in, so the tens
+ * of megabytes never have to be held or parsed as one document.
+ */
+export class TraceLineFilter {
+  #pending = "";
+  readonly #reporters: TraceEvent[] = [];
+  #anchor: TraceEvent | null = null;
+  bytes = 0;
+
+  push(chunk: string): void {
+    this.bytes += chunk.length;
+    const text = this.#pending + chunk;
+    const lines = text.split("\n");
+    this.#pending = lines.pop() ?? "";
+    for (const line of lines) this.#take(line);
+  }
+
+  end(): void {
+    if (this.#pending) this.#take(this.#pending);
+    this.#pending = "";
+  }
+
+  #take(line: string): void {
+    // Cheap string tests first: almost every line is something else.
+    const isReporter = line.includes('"PipelineReporter"');
+    if (!isReporter && !line.includes(ANCHOR_MARK)) return;
+    const event = parseLine(line);
+    if (!event) return;
+    if (event.name === "PipelineReporter") this.#reporters.push(event);
+    else if (event.name === ANCHOR_MARK && this.#anchor === null) this.#anchor = event;
+  }
+
+  /**
+   * Returns null when the anchor is missing, since without it neither the
+   * clock nor the measured renderer is known.
+   */
+  extract(anchorPageMs: number): TraceExtraction | null {
+    const anchor = this.#anchor;
+    if (!anchor || typeof anchor.ts !== "number" || typeof anchor.pid !== "number") return null;
+
+    const rendererPid = anchor.pid;
+    const clockOffsetMs = anchor.ts / 1000 - anchorPageMs;
+    // Trace timestamps are whole microseconds; more decimals would only be noise.
+    const toPage = (ts: number) => Math.round((ts / 1000 - clockOffsetMs) * 1000) / 1000;
+
+    const own = this.#reporters
+      .filter((event) => event.pid === rendererPid && typeof event.ts === "number")
+      .sort((a, b) => (a.ts as number) - (b.ts as number));
+
+    // Chrome reuses reporter ids, so an end belongs to the earliest begin with
+    // the same id that is still open, never to whichever shares the id last.
+    const endOf = new Map<TraceEvent, number>();
+    const open = new Map<string, TraceEvent[]>();
+    for (const event of own) {
+      const key = asyncKey(event);
+      if (event.ph === "b") {
+        const queue = open.get(key);
+        if (queue) queue.push(event);
+        else open.set(key, [event]);
+      } else if (event.ph === "e") {
+        const begin = open.get(key)?.shift();
+        if (begin) endOf.set(begin, event.ts as number);
+      }
+    }
+    const begins = own.filter((event) => event.ph === "b");
+
+    const frames: CompositorFrames = {
+      begin: [],
+      end: [],
+      state: [],
+      compositorAnimation: [],
+      mainAnimation: [],
+    };
+    let forkedFrames = 0;
+
+    for (const event of begins) {
+      // Frames that began before the run started belong to the idle scene.
+      if ((event.ts as number) < (anchor.ts as number)) continue;
+      const reporter = event.args?.frame_reporter ?? {};
+      if (reporter.frame_type === "FORKED") {
+        forkedFrames++;
+        continue;
+      }
+      const end = endOf.get(event);
+      frames.begin.push(toPage(event.ts as number));
+      frames.end.push(end === undefined ? null : toPage(end));
+      frames.state.push(reporter.state ?? "unknown");
+      frames.compositorAnimation.push(reporter.has_compositor_animation === true);
+      frames.mainAnimation.push(reporter.has_main_animation === true);
+    }
+
+    return { frames, clockOffsetMs, rendererPid, forkedFrames };
+  }
+}

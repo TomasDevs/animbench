@@ -94,6 +94,8 @@ export function universalPageOf(record: RunRecord): string | null {
 
 export interface GroupAggregate {
   device: DeviceCondition;
+  /** Traced and untraced runs are never grouped together. */
+  traceFrames: boolean;
   /**
    * Null for runs read from the page's own probe. Built-in and universal runs
    * measure different spans against differently taken baselines, so they are
@@ -178,6 +180,7 @@ function groupKey(record: RunRecord): string {
   return JSON.stringify([
     deviceConditionOf(record),
     cpuSamplingOf(record),
+    record.traceFrames === true,
     universalOf(record),
     universalPageOf(record),
     Object.keys(combination)
@@ -250,6 +253,7 @@ export function aggregateRuns(
     const first = groupRecords[0] as RunRecord;
     aggregates.push({
       device: deviceConditionOf(first),
+      traceFrames: first.traceFrames === true,
       universal: universalOf(first),
       page: universalPageOf(first),
       cpuSampleIntervalMs: cpuSamplingOf(first),
