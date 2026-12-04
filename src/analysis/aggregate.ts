@@ -1,5 +1,6 @@
 import { describeDisplay } from "../diagnostics/host.js";
 import type { CpuSample, RunRecord } from "../types/record.js";
+import type { UniversalSettings } from "../probe/universal.js";
 import { computeRunMetrics, type RunMetrics } from "./metrics.js";
 import { mean, percentile, standardDeviation } from "./statistics.js";
 
@@ -68,8 +69,39 @@ export function cpuSamplingOf(record: RunRecord): number | null {
   return Math.round(median / 100) * 100;
 }
 
+/** The universal probe's settings, or null for a page's own built-in probe. */
+export function universalOf(record: RunRecord): UniversalSettings | null {
+  const settings = record.universal;
+  return settings ? { durationMs: settings.durationMs, settleMs: settings.settleMs } : null;
+}
+
+/**
+ * The measured page, for universal runs only. A page with a built-in probe
+ * identifies itself through its parameters, but any two sites measured in
+ * universal mode may share them (often none at all), so the address without
+ * its query keeps them apart. Built-in runs return null, which leaves their
+ * grouping as it was, whatever host served the page on each device.
+ */
+export function universalPageOf(record: RunRecord): string | null {
+  if (!record.universal) return null;
+  try {
+    const url = new URL(record.url);
+    return `${url.origin === "null" ? url.protocol + "//" : url.origin}${url.pathname}`;
+  } catch {
+    return record.url;
+  }
+}
+
 export interface GroupAggregate {
   device: DeviceCondition;
+  /**
+   * Null for runs read from the page's own probe. Built-in and universal runs
+   * measure different spans against differently taken baselines, so they are
+   * never grouped together, nor are universal runs of different lengths.
+   */
+  universal: UniversalSettings | null;
+  /** Address of the measured page without its query; null for built-in runs. */
+  page: string | null;
   /** Runs sampled for CPU and runs that were not are never grouped together. */
   cpuSampleIntervalMs: number | null;
   /** Lowest and highest charge seen across the group's runs; null off battery data. */
@@ -146,6 +178,8 @@ function groupKey(record: RunRecord): string {
   return JSON.stringify([
     deviceConditionOf(record),
     cpuSamplingOf(record),
+    universalOf(record),
+    universalPageOf(record),
     Object.keys(combination)
       .sort()
       .map((name) => [name, combination[name]]),
@@ -216,6 +250,8 @@ export function aggregateRuns(
     const first = groupRecords[0] as RunRecord;
     aggregates.push({
       device: deviceConditionOf(first),
+      universal: universalOf(first),
+      page: universalPageOf(first),
       cpuSampleIntervalMs: cpuSamplingOf(first),
       batteryPercent: batteryRange(groupRecords),
       combination: first.combination,

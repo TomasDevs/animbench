@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Combination } from "../types/config.js";
 import type { RunEnvironment, RunRecord } from "../types/record.js";
+import type { UniversalSettings } from "../probe/universal.js";
 import type { SingleRunOutcome } from "./single-run.js";
 
 export interface RecordContext {
@@ -15,6 +16,8 @@ export interface RecordContext {
   /** Warm-up runs are recorded but never counted. */
   warmup: boolean;
   labels?: Record<string, string>;
+  /** Set for runs measured by the tool's own probe. */
+  universal?: UniversalSettings;
   recordedAt: string;
 }
 
@@ -38,6 +41,7 @@ export function buildRunRecord(
 
   if (context.labels) record.labels = context.labels;
   if (context.cpuSampleIntervalMs) record.cpuSampleIntervalMs = context.cpuSampleIntervalMs;
+  if (context.universal) record.universal = context.universal;
 
   if (!outcome.ok) {
     record.discardReason = outcome.reason;

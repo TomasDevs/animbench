@@ -10,6 +10,15 @@ import { DEFAULT_TIMING } from "../types/config.js";
 import type { CpuSample, DiscardReason } from "../types/record.js";
 import { CpuSampler } from "./cpu-sampler.js";
 import type { GpuUsageReader } from "../diagnostics/gpu-usage.js";
+import {
+  IDLE_BASELINE_SOURCE,
+  UNIVERSAL_KEYS,
+  UNIVERSAL_PROBE_SOURCE,
+  probeCapacity,
+  type ProbeKeys,
+  type UniversalProbeConfig,
+  type UniversalSettings,
+} from "../probe/universal.js";
 
 export interface PageViewport {
   width: number;
@@ -46,7 +55,7 @@ export class ContractError extends Error {
   }
 }
 
-async function readPageError(page: Page): Promise<BenchPageError | null> {
+async function readPageError(page: Page, keys: ProbeKeys): Promise<BenchPageError | null> {
   return page.evaluate((key) => {
     const value = (window as unknown as Record<string, unknown>)[key];
     if (!value) return null;
@@ -56,34 +65,34 @@ async function readPageError(page: Page): Promise<BenchPageError | null> {
       message: typeof error.message === "string" ? error.message : JSON.stringify(value),
       ...(typeof error.stack === "string" ? { stack: error.stack } : {}),
     };
-  }, CONTRACT_KEYS.error);
+  }, keys.error);
 }
 
-async function waitForReady(page: Page, timeoutMs: number): Promise<void> {
+async function waitForReady(page: Page, keys: ProbeKeys, timeoutMs: number): Promise<void> {
   try {
     await page.waitForFunction(
       (keys) => {
         const scope = window as unknown as Record<string, unknown>;
         return scope[keys.ready] === true || scope[keys.error] !== undefined;
       },
-      CONTRACT_KEYS,
+      keys,
       { timeout: timeoutMs },
     );
   } catch {
     throw new ContractError(
-      `page did not set ${CONTRACT_KEYS.ready} within ${timeoutMs} ms`,
+      `page did not set ${keys.ready} within ${timeoutMs} ms`,
       "timeout",
     );
   }
 }
 
-async function startRun(page: Page): Promise<void> {
+async function startRun(page: Page, keys: ProbeKeys): Promise<void> {
   const started = await page.evaluate((key) => {
     const start = (window as unknown as Record<string, unknown>)[key];
     if (typeof start !== "function") return typeof start;
     (start as () => void)();
     return "started";
-  }, CONTRACT_KEYS.start);
+  }, keys.start);
 
   if (started === "started") return;
 
@@ -92,25 +101,25 @@ async function startRun(page: Page): Promise<void> {
   // so beats a generic contract violation, because the fix is to rebuild or
   // restart the server, not to change the adapter.
   throw new ContractError(
-    `page set ${CONTRACT_KEYS.ready} but exposes no ${CONTRACT_KEYS.start}() function ` +
+    `page set ${keys.ready} but exposes no ${keys.start}() function ` +
       `(found ${started}); the served build may predate the start hook`,
     "stale-build",
   );
 }
 
-async function waitForDone(page: Page, timeoutMs: number): Promise<void> {
+async function waitForDone(page: Page, keys: ProbeKeys, timeoutMs: number): Promise<void> {
   try {
     await page.waitForFunction(
       (keys) => {
         const scope = window as unknown as Record<string, unknown>;
         return scope[keys.done] === true || scope[keys.error] !== undefined;
       },
-      CONTRACT_KEYS,
+      keys,
       { timeout: timeoutMs },
     );
   } catch {
     throw new ContractError(
-      `page did not set ${CONTRACT_KEYS.done} within ${timeoutMs} ms`,
+      `page did not set ${keys.done} within ${timeoutMs} ms`,
       "timeout",
     );
   }
@@ -135,6 +144,36 @@ async function readIdleGpu(reader: GpuUsageReader): Promise<number | null> {
   return readings[Math.floor(readings.length / 2)] as number;
 }
 
+const IDLE_BASELINE_MS = 1_000;
+
+/**
+ * Measures the idle refresh rate on a blank document, then registers the probe
+ * so it runs in the measured page before the page's own scripts. Returns the
+ * handle that removes the probe again, so it never leaks into the next run.
+ */
+async function insertUniversalProbe(
+  page: Page,
+  settings: UniversalSettings,
+): Promise<{ dispose(): Promise<void> }> {
+  await page.goto("about:blank");
+  const baseline = (await page.evaluate(
+    `(${IDLE_BASELINE_SOURCE})(${IDLE_BASELINE_MS})`,
+  )) as BenchResult["baseline"];
+
+  const config: UniversalProbeConfig = {
+    ...settings,
+    keys: UNIVERSAL_KEYS,
+    baseline,
+    capacity: probeCapacity(settings.durationMs),
+  };
+  return page.addInitScript({ content: `(${UNIVERSAL_PROBE_SOURCE})(${JSON.stringify(config)});` });
+}
+
+export interface MeasureOptions {
+  /** Inserts the tool's own probe instead of relying on the page's contract. */
+  universal?: UniversalSettings;
+}
+
 /**
  * Reads the raw result and nothing else. All derived figures are computed in
  * Node, so the measured thread only ever hands over an array.
@@ -144,8 +183,14 @@ export async function measureOnce(
   url: string,
   timing: TimingConfig = DEFAULT_TIMING,
   gpuUsage: GpuUsageReader | null = null,
+  options: MeasureOptions = {},
 ): Promise<SingleRunOutcome> {
+  const keys: ProbeKeys = options.universal ? UNIVERSAL_KEYS : CONTRACT_KEYS;
+  let probe: { dispose(): Promise<void> } | undefined;
+
   try {
+    if (options.universal) probe = await insertUniversalProbe(page, options.universal);
+
     try {
       await page.goto(url, { waitUntil: "load", timeout: timing.readyTimeoutMs });
     } catch (cause) {
@@ -155,9 +200,9 @@ export async function measureOnce(
       );
     }
 
-    await waitForReady(page, timing.readyTimeoutMs);
+    await waitForReady(page, keys, timing.readyTimeoutMs);
 
-    const readyError = await readPageError(page);
+    const readyError = await readPageError(page, keys);
     if (readyError) {
       throw new ContractError(`page reported: ${readyError.message}`, "page-error");
     }
@@ -171,20 +216,20 @@ export async function measureOnce(
     let cpuSamples: CpuSample[] | undefined;
     try {
       await sampler?.start();
-      await startRun(page);
-      await waitForDone(page, timing.runTimeoutMs);
+      await startRun(page, keys);
+      await waitForDone(page, keys, timing.runTimeoutMs);
     } finally {
       cpuSamples = await sampler?.stop().catch(() => undefined);
     }
 
-    const runError = await readPageError(page);
+    const runError = await readPageError(page, keys);
     if (runError) {
       throw new ContractError(`page reported: ${runError.message}`, "page-error");
     }
 
     const raw = await page.evaluate(
       (key) => (window as unknown as Record<string, unknown>)[key],
-      CONTRACT_KEYS.result,
+      keys.result,
     );
 
     const violations = validateBenchResult(raw);
@@ -216,5 +261,7 @@ export async function measureOnce(
       return { ok: false, reason: error.reason, detail: error.message };
     }
     throw error;
+  } finally {
+    await probe?.dispose().catch(() => undefined);
   }
 }

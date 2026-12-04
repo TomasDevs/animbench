@@ -15,6 +15,8 @@ import { ConfigError, loadConfig } from "./config/load.js";
 import { runBatch } from "./runner/batch.js";
 import { writeCsv } from "./output/csv.js";
 import { DEFAULT_BROWSER, DEFAULT_TIMING } from "./types/config.js";
+import type { UniversalSettings } from "./probe/universal.js";
+import { universalFromArgs } from "./cli/universal-args.js";
 import type { RunEnvironment, RunRecord } from "./types/record.js";
 
 function printGpuStatus(status: GpuStatus): void {
@@ -76,10 +78,17 @@ async function commandRun(
   targetOptions: TargetOptions,
   ndjsonPath?: string,
   sampleCpu = false,
+  universal?: UniversalSettings,
 ): Promise<void> {
   const url = resolveTarget(target);
   const batchId = randomUUID();
   console.log(`Running ${url}`);
+  if (universal) {
+    console.log(
+      `Universal probe: ${universal.durationMs} ms recorded, ` +
+        `${universal.settleMs} ms after the load event`,
+    );
+  }
 
   const writer = ndjsonPath ? new NdjsonWriter(ndjsonPath) : undefined;
   const removeInterruptHandler = writer ? installInterruptHandler(writer) : undefined;
@@ -93,7 +102,9 @@ async function commandRun(
         : DEFAULT_TIMING;
       const gpu = await openForBatch(device.kind, sampleCpu, page.context().browser());
       const powerStart = await device.readPower();
-      const measured = await measureOnce(page, url, timing, gpu.reader).finally(() => gpu.reader?.close());
+      const measured = await measureOnce(page, url, timing, gpu.reader, universal ? { universal } : {}).finally(
+        () => gpu.reader?.close(),
+      );
       const powerEnd = await device.readPower();
 
       const environment: RunEnvironment = {
@@ -123,6 +134,7 @@ async function commandRun(
         sequence: 0,
         environment: outcome.environment,
         warmup: false,
+        ...(universal ? { universal } : {}),
         recordedAt: new Date().toISOString(),
       },
       outcome.measured,
@@ -213,7 +225,9 @@ async function commandAggregate(
   const conditions = new Set(aggregates.map((group) => JSON.stringify(group.device)));
   for (const group of aggregates) {
     const parameters =
-      Object.entries(group.combination).map(([k, v]) => `${k}=${v}`).join(" ") || "(no parameters)";
+      [group.page, ...Object.entries(group.combination).map(([k, v]) => `${k}=${v}`)]
+        .filter(Boolean)
+        .join(" ") || "(no parameters)";
     const label =
       conditions.size > 1 ? `[${group.device.model}, ${group.device.power}] ${parameters}` : parameters;
     const discards = Object.entries(group.discardReasons)
@@ -379,7 +393,10 @@ async function main(): Promise<void> {
   if (command === "run") {
     const target = rest[0];
     if (!target) {
-      console.log("Usage: animbench run <url-or-file> [--out <file.ndjson>] [--cpu] [--android [--serial <id>]]");
+      console.log(
+        "Usage: animbench run <url-or-file> [--out <file.ndjson>] [--cpu] [--android [--serial <id>]]\n" +
+          "                     [--universal [--duration <ms>] [--settle <ms>]]",
+      );
       process.exitCode = 1;
       return;
     }
@@ -390,7 +407,13 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    await commandRun(target, targetFromArgs(rest), ndjsonPath, rest.includes("--cpu"));
+    const universal = universalFromArgs(rest);
+    if (typeof universal === "string") {
+      console.log(universal);
+      process.exitCode = 1;
+      return;
+    }
+    await commandRun(target, targetFromArgs(rest), ndjsonPath, rest.includes("--cpu"), universal);
     return;
   }
 
@@ -419,6 +442,7 @@ async function main(): Promise<void> {
   console.log("Usage: animbench <command>");
   console.log("  check-gpu                          verify hardware acceleration");
   console.log("  run <url-or-file> [--out <file>] [--cpu]   measure a single run");
+  console.log("      [--universal [--duration <ms>] [--settle <ms>]]   any page, without the contract");
   console.log("  batch <config.json>                measure a matrix of combinations");
   console.log("  aggregate <file.ndjson>... <file.csv> [--batch <id>]   summarise recorded runs");
   process.exitCode = 1;

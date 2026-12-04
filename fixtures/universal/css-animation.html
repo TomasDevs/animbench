@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>animbench universal fixture</title>
+<!--
+  A page that knows nothing about animbench: no contract, no probe. It animates
+  from the moment it loads, which is what universal mode is for.
+-->
+<style>
+  body { margin: 0; background: #111; overflow: hidden; }
+  .box {
+    position: absolute; width: 20px; height: 20px; background: #4af;
+    animation: slide 2s linear infinite alternate;
+  }
+  @keyframes slide { to { transform: translateX(600px) rotate(180deg); } }
+</style>
+<body>
+<script>
+  const params = new URLSearchParams(location.search);
+  const count = Number(params.get("count") ?? 300);
+  for (let i = 0; i < count; i++) {
+    const box = document.createElement("div");
+    box.className = "box";
+    box.style.top = `${(i * 7) % 700}px`;
+    box.style.animationDelay = `${-(i % 40) * 50}ms`;
+    document.body.appendChild(box);
+  }
+</script>

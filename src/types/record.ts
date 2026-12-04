@@ -2,6 +2,7 @@ import type { BenchBaseline, BenchMeta } from "./contract.js";
 import type { Combination } from "./config.js";
 import type { Capabilities } from "../diagnostics/capabilities.js";
 import type { HostInfo, PowerState } from "../diagnostics/host.js";
+import type { UniversalSettings } from "../probe/universal.js";
 
 export type DiscardReason =
   | "warmup"
@@ -120,6 +121,12 @@ export interface RunRecord {
   cpuSampleIntervalMs?: number;
   /** GPU utilisation in percent with the scene built but not yet animating. */
   gpuIdleUtilization?: number | null;
+  /**
+   * Set when the tool inserted its own probe instead of reading the page's.
+   * Such a run records a fixed span of whatever the page does and takes its
+   * baseline from a blank document, so it is never grouped with built-in runs.
+   */
+  universal?: UniversalSettings;
 
   environment: RunEnvironment;
   labels?: Record<string, string>;

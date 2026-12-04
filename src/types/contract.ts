@@ -21,6 +21,8 @@ export const CONTRACT_KEYS = {
 export interface BenchBaseline {
   frameIntervalMs: number;
   refreshRateHz: number;
+  /** The rate as measured, before it was snapped to a known display rate. */
+  measuredRefreshHz?: number;
   samples?: number[];
 }
 
