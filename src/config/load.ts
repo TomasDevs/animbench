@@ -165,6 +165,20 @@ function parseBoolean(value: unknown, path: string, fallback: boolean): boolean 
   return value;
 }
 
+function parseTraceFrames(value: unknown): { traceFrames?: true | "both" } {
+  if (value === "both") return { traceFrames: "both" };
+  if (value === undefined || value === false) return {};
+  if (value === true) return { traceFrames: true };
+  throw new ConfigError('timing.traceFrames must be true, false or "both"');
+}
+
+function parseThrottling(value: unknown): { cpuThrottlingRate?: number } {
+  if (value === undefined) return {};
+  const rate = parseNumber(value, "browser.cpuThrottlingRate", 1);
+  if (rate < 1) throw new ConfigError("browser.cpuThrottlingRate must be at least 1");
+  return rate === 1 ? {} : { cpuThrottlingRate: rate };
+}
+
 function parseLabels(value: unknown): Record<string, string> | undefined {
   if (value === undefined) return undefined;
   const source = asRecord(value, "labels");
@@ -259,7 +273,7 @@ export function parseConfig(raw: unknown, configPath?: string): BenchConfig {
       readyTimeoutMs: parseDuration(timing["readyTimeoutMs"], "timing.readyTimeoutMs", DEFAULT_TIMING.readyTimeoutMs),
       runTimeoutMs: parseDuration(timing["runTimeoutMs"], "timing.runTimeoutMs", DEFAULT_TIMING.runTimeoutMs),
       cooldownMs: parseDuration(timing["cooldownMs"], "timing.cooldownMs", DEFAULT_TIMING.cooldownMs),
-      ...(parseBoolean(timing["traceFrames"], "timing.traceFrames", false) ? { traceFrames: true } : {}),
+      ...parseTraceFrames(timing["traceFrames"]),
       ...(timing["cpuSampleIntervalMs"] !== undefined
         ? {
             cpuSampleIntervalMs: parseDuration(
@@ -299,6 +313,7 @@ export function parseConfig(raw: unknown, configPath?: string): BenchConfig {
       target: parseTarget(browser["target"]),
       ...optionalString(browser, "deviceSerial"),
       ...optionalString(browser, "adbPath"),
+      ...parseThrottling(browser["cpuThrottlingRate"]),
     },
     // Resolved against the config, so a config kept next to its study writes
     // into that study whichever directory the tool is started from.

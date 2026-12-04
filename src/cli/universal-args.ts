@@ -27,3 +27,18 @@ export function universalFromArgs(args: string[]): UniversalSettings | undefined
   if (typeof settleMs === "string") return settleMs;
   return { durationMs, settleMs };
 }
+
+/**
+ * `--cpu-throttle <rate>`. Returns undefined without the flag or at rate 1,
+ * the rate above 1, or a message for a malformed value.
+ */
+export function throttlingFromArgs(args: string[]): number | undefined | string {
+  const index = args.indexOf("--cpu-throttle");
+  if (index === -1) return undefined;
+  const raw = args[index + 1];
+  const rate = Number(raw);
+  if (raw === undefined || !Number.isFinite(rate) || rate < 1) {
+    return "--cpu-throttle requires a rate of at least 1, e.g. 4 for four times slower";
+  }
+  return rate === 1 ? undefined : rate;
+}

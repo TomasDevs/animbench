@@ -106,6 +106,8 @@ export interface GroupAggregate {
   page: string | null;
   /** Runs sampled for CPU and runs that were not are never grouped together. */
   cpuSampleIntervalMs: number | null;
+  /** How many times the CPU was slowed for a negative control; null at full speed. */
+  cpuThrottlingRate: number | null;
   /** Lowest and highest charge seen across the group's runs; null off battery data. */
   batteryPercent: { min: number; max: number } | null;
   /** Parameter values shared by the runs in this group. */
@@ -195,6 +197,7 @@ function groupKey(record: RunRecord): string {
     deviceConditionOf(record),
     cpuSamplingOf(record),
     record.traceFrames === true,
+    record.cpuThrottlingRate ?? null,
     universalOf(record),
     universalPageOf(record),
     Object.keys(combination)
@@ -271,6 +274,7 @@ export function aggregateRuns(
       universal: universalOf(first),
       page: universalPageOf(first),
       cpuSampleIntervalMs: cpuSamplingOf(first),
+      cpuThrottlingRate: first.cpuThrottlingRate ?? null,
       batteryPercent: batteryRange(groupRecords),
       combination: first.combination,
       meta: validRecords[0]?.meta ?? {},

@@ -16,7 +16,8 @@ import { runBatch } from "./runner/batch.js";
 import { writeCsv } from "./output/csv.js";
 import { DEFAULT_BROWSER, DEFAULT_TIMING } from "./types/config.js";
 import type { UniversalSettings } from "./probe/universal.js";
-import { universalFromArgs } from "./cli/universal-args.js";
+import { throttlingFromArgs, universalFromArgs } from "./cli/universal-args.js";
+import { throttleCpu } from "./runner/cpu-throttling.js";
 import { installBrowser, isMissingBrowser, readOwnVersion } from "./cli/package-info.js";
 import type { RunEnvironment, RunRecord } from "./types/record.js";
 
@@ -81,10 +82,12 @@ async function commandRun(
   sampleCpu = false,
   universal?: UniversalSettings,
   traceFrames = false,
+  cpuThrottlingRate?: number,
 ): Promise<void> {
   const url = resolveTarget(target);
   const batchId = randomUUID();
   console.log(`Running ${url}`);
+  if (cpuThrottlingRate) console.log(`CPU slowed ${cpuThrottlingRate}x over DevTools (negative control)`);
   if (universal) {
     console.log(
       `Universal probe: ${universal.durationMs} ms recorded, ` +
@@ -106,8 +109,12 @@ async function commandRun(
       };
       const gpu = await openForBatch(device.kind, sampleCpu, page.context().browser());
       const powerStart = await device.readPower();
+      const throttling = cpuThrottlingRate ? await throttleCpu(page, cpuThrottlingRate) : null;
       const measured = await measureOnce(page, url, timing, gpu.reader, universal ? { universal } : {}).finally(
-        () => gpu.reader?.close(),
+        async () => {
+          gpu.reader?.close();
+          await throttling?.release();
+        },
       );
       const powerEnd = await device.readPower();
 
@@ -140,6 +147,7 @@ async function commandRun(
         warmup: false,
         ...(universal ? { universal } : {}),
         ...(traceFrames ? { traceFrames: true } : {}),
+        ...(cpuThrottlingRate ? { cpuThrottlingRate } : {}),
         recordedAt: new Date().toISOString(),
       },
       outcome.measured,
@@ -252,7 +260,12 @@ async function commandAggregate(
   const conditions = new Set(aggregates.map((group) => JSON.stringify(group.device)));
   for (const group of aggregates) {
     const parameters =
-      [group.page, ...Object.entries(group.combination).map(([k, v]) => `${k}=${v}`)]
+      [
+        group.page,
+        ...Object.entries(group.combination).map(([k, v]) => `${k}=${v}`),
+        group.traceFrames ? "[trace]" : null,
+        group.cpuThrottlingRate ? `[cpu ${group.cpuThrottlingRate}x slower]` : null,
+      ]
         .filter(Boolean)
         .join(" ") || "(no parameters)";
     const label =
@@ -266,6 +279,10 @@ async function commandAggregate(
         : `fps=${group.metrics.meanFps.mean.toFixed(1)}  ` +
           `p1=${group.metrics.p1Fps.mean.toFixed(1)}  ` +
           `over=${group.metrics.framesOverBudget.mean.toFixed(1)}` +
+          (Number.isFinite(group.metrics.movedMeanFps.mean)
+            ? `  display=${group.metrics.movedMeanFps.mean.toFixed(1)}  ` +
+              `display-p1=${group.metrics.movedP1Fps.mean.toFixed(1)}`
+            : "") +
           (Number.isFinite(group.metrics.mainThreadBusyRatio.mean)
             ? `  main=${(group.metrics.mainThreadBusyRatio.mean * 100).toFixed(0)}%`
             : "") +
@@ -314,6 +331,17 @@ async function commandBatch(configPath: string): Promise<void> {
       ? `Probe:    universal, ${universal.durationMs} ms recorded, ${universal.settleMs} ms after the load event`
       : "Probe:    built into the page",
   );
+  const trace = config.timing.traceFrames;
+  if (trace) {
+    console.log(
+      trace === "both"
+        ? "Trace:    every combination measured with and without a trace, shuffled together"
+        : "Trace:    recorded in every run",
+    );
+  }
+  if (config.browser.cpuThrottlingRate) {
+    console.log(`CPU:      slowed ${config.browser.cpuThrottlingRate}x over DevTools (negative control)`);
+  }
   console.log(`Output:   ${config.output.ndjsonPath}`);
   console.log("");
 
@@ -357,7 +385,12 @@ async function commandBatch(configPath: string): Promise<void> {
     }
 
     const label =
-      Object.entries(record.combination).map(([k, v]) => `${k}=${v}`).join(" ") || "(no parameters)";
+      [
+        ...Object.entries(record.combination).map(([k, v]) => `${k}=${v}`),
+        record.traceFrames ? "[trace]" : null,
+      ]
+        .filter(Boolean)
+        .join(" ") || "(no parameters)";
     const position = String(sequence + 1).padStart(String(total).length, " ");
 
     if (!record.valid) {
@@ -374,8 +407,13 @@ async function commandBatch(configPath: string): Promise<void> {
       ? `  [too few samples for ${metrics.unreliablePercentiles.join(", ")}]`
       : "";
 
+    const display =
+      metrics && Number.isFinite(metrics.movedRefreshRatio)
+        ? `, display ${metrics.movedMeanFps.toFixed(1)} fps (${metrics.movedFrameCount} moved)`
+        : "";
+
     if (warning) thinSamples.push(`${label} (${measured} samples)`);
-    console.log(`[${position}/${total}] ${label}  ${measured} frames${window}${warning}`);
+    console.log(`[${position}/${total}] ${label}  ${measured} frames${window}${display}${warning}`);
   });
 
   console.log("");
@@ -438,7 +476,7 @@ async function main(): Promise<void> {
     if (!target) {
       console.log(
         "Usage: animbench run <url-or-file> [--out <file.ndjson>] [--cpu] [--android [--serial <id>]]\n" +
-          "                     [--universal [--duration <ms>] [--settle <ms>]] [--trace]",
+          "                     [--universal [--duration <ms>] [--settle <ms>]] [--trace] [--cpu-throttle <rate>]",
       );
       process.exitCode = 1;
       return;
@@ -456,6 +494,12 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
+    const throttling = throttlingFromArgs(rest);
+    if (typeof throttling === "string") {
+      console.log(throttling);
+      process.exitCode = 1;
+      return;
+    }
     await commandRun(
       target,
       targetFromArgs(rest),
@@ -463,6 +507,7 @@ async function main(): Promise<void> {
       rest.includes("--cpu"),
       universal,
       rest.includes("--trace"),
+      throttling,
     );
     return;
   }
@@ -497,6 +542,7 @@ async function main(): Promise<void> {
   console.log("  run <url-or-file> [--out <file>] [--cpu]   measure a single run");
   console.log("      [--universal [--duration <ms>] [--settle <ms>]]   any page, without the contract");
   console.log("      [--trace]                      record the frames the compositor produced");
+  console.log("      [--cpu-throttle <rate>]        slow the CPU, as a negative control");
   console.log("  batch <config.json>                measure a matrix of combinations");
   console.log("  aggregate <file.ndjson>... <file.csv> [--batch <id>]   summarise recorded runs");
   console.log("  --version                          print the version");

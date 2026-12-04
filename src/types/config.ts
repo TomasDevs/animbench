@@ -38,8 +38,12 @@ export interface TimingConfig {
    * Records a trace during each run and keeps the frames the compositor
    * produced. The probe only sees the main thread, which misses frames that
    * compositor animations still deliver to the display.
+   *
+   * "both" measures every run of the batch once with a trace and once
+   * without, shuffled together, so the cost of tracing can be read from one
+   * batch rather than compared across two.
    */
-  traceFrames?: boolean;
+  traceFrames?: boolean | "both";
 }
 
 export interface BatchConfig {
@@ -84,6 +88,13 @@ export interface BrowserConfig {
   /** Required only when more than one phone is connected. */
   deviceSerial?: string;
   adbPath?: string;
+  /**
+   * Slows the page's CPU this many times over DevTools, for a negative
+   * control: a technique that depends on the main thread must lose frames on
+   * the display too, while compositor techniques keep theirs. Absent or 1
+   * leaves the CPU alone.
+   */
+  cpuThrottlingRate?: number;
 }
 
 export interface OutputConfig {

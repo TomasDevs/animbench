@@ -9,6 +9,7 @@ import { NdjsonWriter, installInterruptHandler } from "../output/ndjson.js";
 import { buildRunRecord } from "./build-record.js";
 import { checkQuality, powerBlocker, qualityRules } from "./quality.js";
 import { measureOnce, type SingleRunOutcome } from "./single-run.js";
+import { throttleCpu } from "./cpu-throttling.js";
 import { withTarget } from "./target.js";
 
 /**
@@ -26,6 +27,8 @@ interface PlannedRun {
   url: string;
   repetition: number;
   warmup: boolean;
+  /** Whether this run records a trace; with "both" a batch holds either kind. */
+  traceFrames: boolean;
 }
 
 /**
@@ -63,6 +66,17 @@ export interface BatchPlan {
   seed: number | undefined;
 }
 
+/**
+ * With traceFrames "both" every combination is planned once per variant, each
+ * with its own warm-ups and repetitions, so the variants differ in nothing
+ * but the trace and the shuffle spreads them over the same span of time.
+ */
+function traceVariants(config: BenchConfig): boolean[] {
+  const setting = config.timing.traceFrames;
+  if (setting === "both") return [true, false];
+  return [setting === true];
+}
+
 export function planBatch(config: BenchConfig): BatchPlan {
   const combinations = expandMatrix(config.target.matrix);
 
@@ -71,11 +85,13 @@ export function planBatch(config: BenchConfig): BatchPlan {
 
   for (const combination of combinations) {
     const url = buildRunUrl(config.target.url, combination);
-    for (let index = 0; index < config.batch.warmupRuns; index++) {
-      warmups.push({ combination, url, repetition: index, warmup: true });
-    }
-    for (let index = 0; index < config.batch.repetitions; index++) {
-      measured.push({ combination, url, repetition: index, warmup: false });
+    for (const traceFrames of traceVariants(config)) {
+      for (let index = 0; index < config.batch.warmupRuns; index++) {
+        warmups.push({ combination, url, repetition: index, warmup: true, traceFrames });
+      }
+      for (let index = 0; index < config.batch.repetitions; index++) {
+        measured.push({ combination, url, repetition: index, warmup: false, traceFrames });
+      }
     }
   }
 
@@ -120,6 +136,7 @@ export async function runBatch(
   const rules = qualityRules(config.batch);
   // Assigned inside the target callback, which control-flow analysis cannot see.
   let gpuReader = null as GpuUsageReader | null;
+  let throttling = null as { release(): Promise<void> } | null;
 
   const discardReasons: Record<string, number> = {};
   let valid = 0;
@@ -154,6 +171,10 @@ export async function runBatch(
           );
         }
 
+        if (config.browser.cpuThrottlingRate) {
+          throttling = await throttleCpu(page, config.browser.cpuThrottlingRate);
+        }
+
         for (let index = 0; index < planned.length; index++) {
           const run = planned[index] as PlannedRun;
 
@@ -178,7 +199,7 @@ export async function runBatch(
             outcome = await measureOnce(
               page,
               run.url,
-              config.timing,
+              { ...config.timing, traceFrames: run.traceFrames },
               gpuReader,
               config.target.universal ? { universal: config.target.universal } : {},
             );
@@ -216,7 +237,10 @@ export async function runBatch(
               warmup: run.warmup,
               ...(config.labels ? { labels: config.labels } : {}),
               ...(config.target.universal ? { universal: config.target.universal } : {}),
-              ...(config.timing.traceFrames ? { traceFrames: true } : {}),
+              ...(run.traceFrames ? { traceFrames: true } : {}),
+              ...(config.browser.cpuThrottlingRate
+                ? { cpuThrottlingRate: config.browser.cpuThrottlingRate }
+                : {}),
               recordedAt: new Date().toISOString(),
             },
             outcome,
@@ -247,6 +271,9 @@ export async function runBatch(
           }
         }
 
+        // Released while the browser is still open: a phone's Chrome outlives
+        // the batch and must not stay slowed down.
+        await throttling?.release();
         return environment;
       },
     );
@@ -263,6 +290,7 @@ export async function runBatch(
       ...(abortedAfter ? { abortedAfter } : {}),
     };
   } finally {
+    await throttling?.release();
     gpuReader?.close();
     awake.release();
     removeInterruptHandler();

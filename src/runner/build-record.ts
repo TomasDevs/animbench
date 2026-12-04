@@ -19,6 +19,7 @@ export interface RecordContext {
   /** Set for runs measured by the tool's own probe. */
   universal?: UniversalSettings;
   traceFrames?: boolean;
+  cpuThrottlingRate?: number;
   recordedAt: string;
 }
 
@@ -44,6 +45,7 @@ export function buildRunRecord(
   if (context.cpuSampleIntervalMs) record.cpuSampleIntervalMs = context.cpuSampleIntervalMs;
   if (context.universal) record.universal = context.universal;
   if (context.traceFrames) record.traceFrames = true;
+  if (context.cpuThrottlingRate) record.cpuThrottlingRate = context.cpuThrottlingRate;
 
   if (!outcome.ok) {
     record.discardReason = outcome.reason;

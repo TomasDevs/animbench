@@ -153,6 +153,12 @@ export interface RunRecord {
    */
   traceFrames?: boolean;
   trace?: RunTrace;
+  /**
+   * Set when the page's CPU was slowed over DevTools for a negative control.
+   * Such runs measure a deliberately weakened device and are never grouped
+   * with runs at full speed.
+   */
+  cpuThrottlingRate?: number;
 
   environment: RunEnvironment;
   labels?: Record<string, string>;

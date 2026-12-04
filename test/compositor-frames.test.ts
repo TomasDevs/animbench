@@ -247,7 +247,7 @@ test("tracing is off unless the config asks for it", () => {
   const minimal = { target: { url: "http://localhost/" }, output: { ndjsonPath: "runs.ndjson" } };
   assert.equal(parseConfig(minimal).timing.traceFrames, undefined);
   assert.equal(parseConfig({ ...minimal, timing: { traceFrames: true } }).timing.traceFrames, true);
-  assert.throws(() => parseConfig({ ...minimal, timing: { traceFrames: "yes" } }), /true or false/);
+  assert.throws(() => parseConfig({ ...minimal, timing: { traceFrames: "yes" } }), /true, false or "both"/);
 });
 
 function record(traceFrames: boolean): RunRecord {

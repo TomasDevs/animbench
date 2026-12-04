@@ -252,7 +252,7 @@ export async function measureOnce(
       ? await CpuSampler.attach(page, timing.cpuSampleIntervalMs, gpuUsage)
       : undefined;
 
-    const tracer = timing.traceFrames ? await FrameTracer.start(page) : undefined;
+    const tracer = timing.traceFrames === true ? await FrameTracer.start(page) : undefined;
 
     let cpuSamples: CpuSample[] | undefined;
     let anchorMs: number | null = null;
