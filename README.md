@@ -1,5 +1,8 @@
 # animbench
 
+[![npm](https://img.shields.io/npm/v/animbench)](https://www.npmjs.com/package/animbench)
+[![license](https://img.shields.io/npm/l/animbench)](LICENSE)
+
 CLI tool for measuring frame timing and main-thread load of web animations.
 
 It opens a page in a visible Chromium window, waits for the page to report that
@@ -22,6 +25,8 @@ The tool knows nothing about the page it measures. It works in two modes:
 - A machine with GPU acceleration (checked before every batch)
 
 ## Install
+
+Published on npm as [`animbench`](https://www.npmjs.com/package/animbench).
 
 ```bash
 npm install --global animbench

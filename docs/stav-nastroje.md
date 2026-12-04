@@ -11,6 +11,7 @@ metodickou kapitolu práce.
 
 | oblast | stav |
 |---|---|
+| vydání | 0.1.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.1.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.1.0) |
 | měření časování snímků | hotovo |
 | univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
 | ořez na ustálené okno | hotovo |

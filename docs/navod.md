@@ -18,6 +18,11 @@ Nástroj neví nic o konkrétní aplikaci a pracuje ve dvou režimech:
 
 ## Instalace
 
+Nástroj je vydaný na npm jako balíček
+[`animbench`](https://www.npmjs.com/package/animbench), zdrojový kód je na
+[GitHubu](https://github.com/TomasDevs/animbench) a vydané verze
+v [Releases](https://github.com/TomasDevs/animbench/releases).
+
 Z npm:
 
 ```bash
