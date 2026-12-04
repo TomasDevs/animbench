@@ -8,11 +8,19 @@
  * receives 60. The trace records every frame the renderer's compositor began,
  * with its outcome, which is what the viewer sees.
  *
- * Only three categories are recorded: `benchmark` carries PipelineReporter,
- * `disabled-by-default-devtools.timeline.frame` the frame bookkeeping behind
- * it, and `blink.user_timing` the anchor mark that ties the trace clock to
- * `performance.now()`. A full timeline trace runs to hundreds of megabytes and
- * overflows its buffer on heavy scenes.
+ * Only three categories are recorded: `benchmark` carries PipelineReporter and
+ * the display's swaps, `disabled-by-default-devtools.timeline.frame` the frame
+ * bookkeeping behind them, and `blink.user_timing` the anchor mark that ties the
+ * trace clock to `performance.now()`. A full timeline trace runs to hundreds of
+ * megabytes, overflows its buffer on heavy scenes and slows the page down.
+ *
+ * One display frame can have two reporters with the same frame sequence: the
+ * regular one and a FORKED one. When the main thread's part of a frame is still
+ * pending, the compositor's own update for that vsync is reported by the forked
+ * reporter, which presents first, while the regular one waits for the main
+ * thread or ends as STATE_NO_UPDATE_DESIRED. Counting regular reporters alone
+ * therefore misses frames that reached the display. Both are kept, merged per
+ * frame sequence; see `frameOutcome`.
  */
 
 export const TRACE_CATEGORIES = [
@@ -25,30 +33,62 @@ export const TRACE_CATEGORIES = [
 export const ANCHOR_MARK = "animbench-anchor";
 
 /**
- * Columns rather than an array of objects: a run holds over a thousand frames,
- * and NDJSON repeats every key of every object.
+ * One entry per display frame (frame sequence), in columns rather than an
+ * array of objects: a run holds over a thousand frames, and NDJSON repeats
+ * every key of every object.
  */
 export interface CompositorFrames {
-  /** When the frame began, on the page clock (ms), like the probe's timestamps. */
+  /** BeginFrame sequence number from the trace, unique per display frame. */
+  sequence: number[];
+  /** When the frame began (vsync), on the page clock in ms, like the probe's timestamps. */
   begin: number[];
-  /** When its pipeline ended, which for a presented frame is presentation; null if not seen. */
-  end: (number | null)[];
-  /** PipelineReporter state, e.g. STATE_PRESENTED_ALL or STATE_DROPPED. */
-  state: string[];
-  /** The frame advanced an animation running on the compositor. */
+  /** Earliest presentation of the frame by any of its reporters; null if not presented. */
+  presentedAt: (number | null)[];
+  /** State of the regular reporter, e.g. STATE_PRESENTED_ALL; null if there was none. */
+  state: (string | null)[];
+  /** State of the FORKED reporter of the same frame; null if the frame was not forked. */
+  forkedState: (string | null)[];
+  /** Any reporter of the frame advanced an animation running on the compositor. */
   compositorAnimation: boolean[];
-  /** The frame advanced an animation driven from the main thread. */
+  /** Any reporter of the frame advanced an animation driven from the main thread. */
   mainAnimation: boolean[];
+}
+
+export type FrameOutcome = "presented" | "dropped" | "no-update";
+
+/**
+ * What the viewer got at this vsync. Presented when any reporter presented,
+ * because the display showed new content then; dropped when a reporter
+ * dropped it and none presented; otherwise nothing was due to change.
+ *
+ * Validated against the display's own swaps (Graphics.Pipeline.DrawAndSwap):
+ * on four techniques the presented count matched the swap count exactly
+ * (239, 215, 240 and 239 frames), while regular reporters alone did not.
+ */
+export function frameOutcome(state: string | null, forkedState: string | null): FrameOutcome {
+  const states = [state, forkedState].filter((value): value is string => value !== null);
+  if (states.some((value) => value.startsWith("STATE_PRESENTED"))) return "presented";
+  if (states.includes("STATE_DROPPED")) return "dropped";
+  return "no-update";
 }
 
 export interface TraceExtraction {
   frames: CompositorFrames;
+  /**
+   * Start of every swap of the whole display, on the page clock. A cross-check
+   * independent of the reporters; it covers everything on screen, not only
+   * the page.
+   */
+  displaySwaps: number[];
   /** Trace clock minus page clock, in ms. */
   clockOffsetMs: number;
   /** Renderer process the anchor came from; only its frames are kept. */
   rendererPid: number;
-  /** Frames of type FORKED, left out: they duplicate a frame already counted. */
-  forkedFrames: number;
+  /**
+   * Reporters beyond one regular and one forked per frame, which the merge
+   * does not expect. Counted so an unexpected trace shape is visible.
+   */
+  extraReporters: number;
 }
 
 interface TraceEvent {
@@ -63,6 +103,8 @@ interface TraceEvent {
     frame_reporter?: {
       state?: string;
       frame_type?: string;
+      frame_sequence?: number;
+      frame_source?: number;
       has_compositor_animation?: boolean;
       has_main_animation?: boolean;
     };
@@ -71,7 +113,11 @@ interface TraceEvent {
 
 /** The Chrome JSON writer puts one event per line, each followed by a comma. */
 function parseLine(line: string): TraceEvent | null {
-  const trimmed = line.trim().replace(/,$/, "");
+  let trimmed = line.trim().replace(/,$/, "");
+  // Chrome opens the document on a line of its own, but a writer that puts the
+  // first event on the same line must not lose it.
+  const OPENING = '{"traceEvents":[';
+  if (trimmed.startsWith(OPENING)) trimmed = trimmed.slice(OPENING.length);
   if (!trimmed.startsWith("{")) return null;
   try {
     return JSON.parse(trimmed) as TraceEvent;
@@ -85,6 +131,8 @@ function asyncKey(event: TraceEvent): string {
   return `${event.pid}:${String(id)}`;
 }
 
+const SWAP_EVENT = "Graphics.Pipeline.DrawAndSwap";
+
 /**
  * Collects the few lines that matter while the trace streams in, so the tens
  * of megabytes never have to be held or parsed as one document.
@@ -92,6 +140,7 @@ function asyncKey(event: TraceEvent): string {
 export class TraceLineFilter {
   #pending = "";
   readonly #reporters: TraceEvent[] = [];
+  readonly #swaps: number[] = [];
   #anchor: TraceEvent | null = null;
   bytes = 0;
 
@@ -111,11 +160,14 @@ export class TraceLineFilter {
   #take(line: string): void {
     // Cheap string tests first: almost every line is something else.
     const isReporter = line.includes('"PipelineReporter"');
-    if (!isReporter && !line.includes(ANCHOR_MARK)) return;
+    const isSwap = !isReporter && line.includes(`"${SWAP_EVENT}"`);
+    if (!isReporter && !isSwap && !line.includes(ANCHOR_MARK)) return;
     const event = parseLine(line);
     if (!event) return;
     if (event.name === "PipelineReporter") this.#reporters.push(event);
-    else if (event.name === ANCHOR_MARK && this.#anchor === null) this.#anchor = event;
+    else if (event.name === SWAP_EVENT) {
+      if (event.ph === "b" && typeof event.ts === "number") this.#swaps.push(event.ts);
+    } else if (event.name === ANCHOR_MARK && this.#anchor === null) this.#anchor = event;
   }
 
   /**
@@ -126,8 +178,9 @@ export class TraceLineFilter {
     const anchor = this.#anchor;
     if (!anchor || typeof anchor.ts !== "number" || typeof anchor.pid !== "number") return null;
 
+    const anchorTs = anchor.ts;
     const rendererPid = anchor.pid;
-    const clockOffsetMs = anchor.ts / 1000 - anchorPageMs;
+    const clockOffsetMs = anchorTs / 1000 - anchorPageMs;
     // Trace timestamps are whole microseconds; more decimals would only be noise.
     const toPage = (ts: number) => Math.round((ts / 1000 - clockOffsetMs) * 1000) / 1000;
 
@@ -150,33 +203,76 @@ export class TraceLineFilter {
         if (begin) endOf.set(begin, event.ts as number);
       }
     }
-    const begins = own.filter((event) => event.ph === "b");
 
-    const frames: CompositorFrames = {
-      begin: [],
-      end: [],
-      state: [],
-      compositorAnimation: [],
-      mainAnimation: [],
-    };
-    let forkedFrames = 0;
+    interface Merged {
+      sequence: number;
+      begin: number;
+      presentedAt: number | null;
+      state: string | null;
+      forkedState: string | null;
+      compositorAnimation: boolean;
+      mainAnimation: boolean;
+    }
+    const merged = new Map<string, Merged>();
+    let extraReporters = 0;
 
-    for (const event of begins) {
+    for (const event of own) {
       // Frames that began before the run started belong to the idle scene.
-      if ((event.ts as number) < (anchor.ts as number)) continue;
+      if (event.ph !== "b" || (event.ts as number) < anchorTs) continue;
       const reporter = event.args?.frame_reporter ?? {};
-      if (reporter.frame_type === "FORKED") {
-        forkedFrames++;
+      const sequence = reporter.frame_sequence;
+      if (typeof sequence !== "number") {
+        extraReporters++;
         continue;
       }
+      const key = `${reporter.frame_source ?? ""}:${sequence}`;
+      const frame =
+        merged.get(key) ??
+        ({
+          sequence,
+          begin: event.ts as number,
+          presentedAt: null,
+          state: null,
+          forkedState: null,
+          compositorAnimation: false,
+          mainAnimation: false,
+        } satisfies Merged);
+      merged.set(key, frame);
+
+      const state = reporter.state ?? "unknown";
+      const forked = reporter.frame_type === "FORKED";
+      if (forked ? frame.forkedState !== null : frame.state !== null) {
+        extraReporters++;
+        continue;
+      }
+      if (forked) frame.forkedState = state;
+      else frame.state = state;
+
+      frame.begin = Math.min(frame.begin, event.ts as number);
+      frame.compositorAnimation ||= reporter.has_compositor_animation === true;
+      frame.mainAnimation ||= reporter.has_main_animation === true;
       const end = endOf.get(event);
-      frames.begin.push(toPage(event.ts as number));
-      frames.end.push(end === undefined ? null : toPage(end));
-      frames.state.push(reporter.state ?? "unknown");
-      frames.compositorAnimation.push(reporter.has_compositor_animation === true);
-      frames.mainAnimation.push(reporter.has_main_animation === true);
+      if (state.startsWith("STATE_PRESENTED") && end !== undefined) {
+        frame.presentedAt = frame.presentedAt === null ? end : Math.min(frame.presentedAt, end);
+      }
     }
 
-    return { frames, clockOffsetMs, rendererPid, forkedFrames };
+    const ordered = [...merged.values()].sort((a, b) => a.begin - b.begin);
+    const frames: CompositorFrames = {
+      sequence: ordered.map((frame) => frame.sequence),
+      begin: ordered.map((frame) => toPage(frame.begin)),
+      presentedAt: ordered.map((frame) => (frame.presentedAt === null ? null : toPage(frame.presentedAt))),
+      state: ordered.map((frame) => frame.state),
+      forkedState: ordered.map((frame) => frame.forkedState),
+      compositorAnimation: ordered.map((frame) => frame.compositorAnimation),
+      mainAnimation: ordered.map((frame) => frame.mainAnimation),
+    };
+
+    const displaySwaps = this.#swaps
+      .filter((ts) => ts >= anchorTs)
+      .sort((a, b) => a - b)
+      .map(toPage);
+
+    return { frames, displaySwaps, clockOffsetMs, rendererPid, extraReporters };
   }
 }

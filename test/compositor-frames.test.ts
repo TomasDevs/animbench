@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ANCHOR_MARK, TraceLineFilter } from "../src/trace/compositor-frames.js";
+import { ANCHOR_MARK, TraceLineFilter, frameOutcome } from "../src/trace/compositor-frames.js";
 import { parseConfig } from "../src/config/load.js";
 import { aggregateRuns } from "../src/analysis/aggregate.js";
 import { buildCsv } from "../src/output/csv.js";
@@ -20,7 +20,14 @@ function reporter(
   ph: "b" | "e",
   pageMs: number,
   id: string,
-  options: { pid?: number; state?: string; frameType?: string; compositor?: boolean; main?: boolean } = {},
+  options: {
+    pid?: number;
+    state?: string;
+    frameType?: string;
+    sequence?: number;
+    compositor?: boolean;
+    main?: boolean;
+  } = {},
 ): object {
   return {
     name: "PipelineReporter",
@@ -36,6 +43,9 @@ function reporter(
             frame_reporter: {
               state: options.state ?? "STATE_PRESENTED_ALL",
               frame_type: options.frameType ?? "REGULAR",
+              frame_source: 1,
+              // One frame per 16.667 ms of page time unless a test pairs twins.
+              frame_sequence: options.sequence ?? Math.round(pageMs / 16.667),
               has_compositor_animation: options.compositor ?? false,
               has_main_animation: options.main ?? true,
             },
@@ -68,7 +78,7 @@ test("frames are moved onto the page clock through the anchor", () => {
   assert.ok(extracted);
   assert.equal(extracted.clockOffsetMs, OFFSET_US / 1000);
   assert.deepEqual(extracted.frames.begin, [116.667]);
-  assert.deepEqual(extracted.frames.end, [150]);
+  assert.deepEqual(extracted.frames.presentedAt, [150]);
 });
 
 test("only the anchor's renderer counts, and only from the anchor on", () => {
@@ -87,23 +97,87 @@ test("an end pairs with the earliest open begin of the same id", () => {
   // latest end and latencies of seconds.
   const extracted = filterOf([
     anchor(0),
-    reporter("b", 10, "0xa"),
-    reporter("b", 20, "0xa"),
+    reporter("b", 10, "0xa", { sequence: 1 }),
+    reporter("b", 20, "0xa", { sequence: 2 }),
     reporter("e", 40, "0xa"),
     reporter("e", 50, "0xa"),
-    reporter("b", 60, "0xa"),
+    reporter("b", 60, "0xa", { sequence: 3 }),
   ]).extract(0);
-  assert.deepEqual(extracted?.frames.end, [40, 50, null]);
+  assert.deepEqual(extracted?.frames.presentedAt, [40, 50, null]);
 });
 
-test("forked frames are counted but left out", () => {
+test("a forked twin is merged into its frame, not left out", () => {
+  // The regular reporter waits for the main thread and ends with no update;
+  // the forked one carries the compositor's update and presents first. This
+  // is what css-keyframes produced in 38 of 239 frames.
   const extracted = filterOf([
     anchor(0),
-    reporter("b", 10, "0x1"),
-    reporter("b", 10, "0x2", { frameType: "FORKED" }),
+    reporter("b", 10, "0x1", { sequence: 7, state: "STATE_NO_UPDATE_DESIRED", main: false }),
+    reporter("b", 10, "0x2", { sequence: 7, state: "STATE_PRESENTED_ALL", frameType: "FORKED", compositor: true }),
+    reporter("e", 40, "0x2"),
+    reporter("e", 60, "0x1"),
   ]).extract(0);
-  assert.equal(extracted?.frames.begin.length, 1);
-  assert.equal(extracted?.forkedFrames, 1);
+  assert.ok(extracted);
+  const { frames } = extracted;
+  assert.deepEqual(frames.sequence, [7]);
+  assert.deepEqual(frames.state, ["STATE_NO_UPDATE_DESIRED"]);
+  assert.deepEqual(frames.forkedState, ["STATE_PRESENTED_ALL"]);
+  assert.deepEqual(frames.presentedAt, [40]);
+  assert.deepEqual(frames.compositorAnimation, [true]);
+  assert.equal(frameOutcome(frames.state[0] ?? null, frames.forkedState[0] ?? null), "presented");
+  assert.equal(extracted.extraReporters, 0);
+});
+
+test("the earliest presentation of a frame wins", () => {
+  const extracted = filterOf([
+    anchor(0),
+    reporter("b", 10, "0x1", { sequence: 1, state: "STATE_PRESENTED_ALL" }),
+    reporter("b", 10, "0x2", { sequence: 1, state: "STATE_PRESENTED_PARTIAL", frameType: "FORKED" }),
+    reporter("e", 30, "0x2"),
+    reporter("e", 80, "0x1"),
+  ]).extract(0);
+  assert.deepEqual(extracted?.frames.presentedAt, [30]);
+});
+
+test("a third reporter for one frame is counted rather than merged", () => {
+  const extracted = filterOf([
+    anchor(0),
+    reporter("b", 10, "0x1", { sequence: 1 }),
+    reporter("b", 10, "0x2", { sequence: 1 }),
+  ]).extract(0);
+  assert.equal(extracted?.extraReporters, 1);
+  assert.equal(extracted?.frames.sequence.length, 1);
+});
+
+test("outcome: presented by either reporter, else dropped, else no update", () => {
+  assert.equal(frameOutcome("STATE_PRESENTED_PARTIAL", null), "presented");
+  assert.equal(frameOutcome("STATE_DROPPED", "STATE_PRESENTED_ALL"), "presented");
+  assert.equal(frameOutcome("STATE_NO_UPDATE_DESIRED", "STATE_PRESENTED_ALL"), "presented");
+  assert.equal(frameOutcome("STATE_DROPPED", null), "dropped");
+  assert.equal(frameOutcome("STATE_NO_UPDATE_DESIRED", "STATE_DROPPED"), "dropped");
+  assert.equal(frameOutcome("STATE_NO_UPDATE_DESIRED", null), "no-update");
+  assert.equal(frameOutcome(null, "STATE_PRESENTED_ALL"), "presented");
+});
+
+test("display swaps are kept on the page clock from the anchor on", () => {
+  const swap = (pageMs: number, pid = 400) => ({
+    name: "Graphics.Pipeline.DrawAndSwap",
+    cat: "viz,benchmark,graphics.pipeline",
+    ph: "b",
+    pid,
+    tid: 3,
+    ts: pageMs * 1000 + OFFSET_US,
+    id2: { global: "0x9" },
+  });
+  const extracted = filterOf([swap(5), anchor(10), reporter("b", 12, "0x1"), swap(20), swap(36.667)]).extract(10);
+  assert.deepEqual(extracted?.displaySwaps, [20, 36.667]);
+});
+
+test("the first event, sharing its line with the document opening, is read", () => {
+  const filter = new TraceLineFilter();
+  filter.push(`{"traceEvents":[${JSON.stringify(anchor(0))},\n${JSON.stringify(reporter("b", 10, "0x1"))}\n]}`);
+  filter.end();
+  assert.equal(filter.extract(0)?.frames.begin.length, 1);
 });
 
 test("state and animation flags travel with each frame", () => {

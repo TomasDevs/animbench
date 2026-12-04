@@ -177,8 +177,9 @@ function readTrace(capture: TraceCapture | undefined, anchorMs: number | null): 
     bytes: capture.filter.bytes,
     clockOffsetMs: extracted.clockOffsetMs,
     rendererPid: extracted.rendererPid,
-    forkedFrames: extracted.forkedFrames,
+    extraReporters: extracted.extraReporters,
     frames: extracted.frames,
+    displaySwaps: extracted.displaySwaps,
   };
 }
 

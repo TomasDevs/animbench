@@ -18,6 +18,7 @@ import { DEFAULT_BROWSER, DEFAULT_TIMING } from "./types/config.js";
 import type { UniversalSettings } from "./probe/universal.js";
 import { universalFromArgs } from "./cli/universal-args.js";
 import { installBrowser, isMissingBrowser, readOwnVersion } from "./cli/package-info.js";
+import { frameOutcome } from "./trace/compositor-frames.js";
 import type { RunEnvironment, RunRecord } from "./types/record.js";
 
 function printGpuStatus(status: GpuStatus): void {
@@ -163,16 +164,21 @@ async function commandRun(
 
       const trace = outcome.measured.trace;
       if (trace) {
-        const states = new Map<string, number>();
-        for (const state of trace.frames.state) states.set(state, (states.get(state) ?? 0) + 1);
+        const { frames } = trace;
+        const outcomes = new Map<string, number>();
+        frames.state.forEach((state, index) => {
+          const outcome = frameOutcome(state, frames.forkedState[index] ?? null);
+          outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1);
+        });
         const span = result.endTime - result.startTime;
+        const presented = outcomes.get("presented") ?? 0;
         console.log(
-          `Compositor:    ${trace.frames.begin.length} frames ` +
-            `(${((trace.frames.begin.length / span) * 1000).toFixed(1)}/s, whole run), ` +
-            `trace ${(trace.bytes / 1e6).toFixed(1)} MB`,
+          `Compositor:    ${presented} of ${frames.begin.length} frames presented ` +
+            `(${((presented / span) * 1000).toFixed(1)}/s, whole run), ` +
+            `${trace.displaySwaps.length} display swaps, trace ${(trace.bytes / 1e6).toFixed(1)} MB`,
         );
-        for (const [state, count] of [...states].sort((a, b) => b[1] - a[1])) {
-          console.log(`               ${state} ${count}`);
+        for (const [outcome, count] of [...outcomes].sort((a, b) => b[1] - a[1])) {
+          console.log(`               ${outcome} ${count}`);
         }
       }
 

@@ -14,6 +14,7 @@ metodickou kapitolu práce.
 | vydání | 0.1.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.1.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.1.0) |
 | měření časování snímků | hotovo |
 | univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
+| snímky kompozitoru z trace | záznam hotov a ověřen proti výměnám displeje; metriky z nich čekají |
 | ořez na ustálené okno | hotovo |
 | vytížení procesoru (CDP) | hotovo, režie ověřena |
 | automatický záznam stroje a napájení | hotovo (macOS ověřen na stroji) |
@@ -180,6 +181,57 @@ Ověření: testovací stránka s CSS animací bez kontraktu dala při 300 prvc�
 MDN se změřila bez úprav. Pro měření v práci se používá režim s vestavěnou
 sondou; univerzální režim rozšiřuje použitelnost nástroje.
 
+### 13. Snímky kompozitoru se čtou z trace a skládají podle čísla snímku
+
+Sonda počítá volání requestAnimationFrame v hlavním vlákně. Techniky, které
+animaci předají kompozitoru, ale posouvají obraz i ve snímcích, kdy hlavní
+vlákno nestihne (D10 v plánu měření animbench-lab: CSS přechody při 2000
+prvcích, sonda 41 snímků za sekundu, displej 60). Nástroj proto s volbou
+`traceFrames` nahrává během běhu trace a ukládá snímky, které vytvořil
+kompozitor stránky.
+
+- **Úsporný trace.** Jen kategorie `benchmark`,
+  `disabled-by-default-devtools.timeline.frame` a `blink.user_timing`, zhruba
+  40–55 MB za 24 s. Podrobný trace (navíc `cc`, `viz`, `devtools.timeline`)
+  měl 130–580 MB a stránku zpomalil: CSS přechody klesly podle sondy
+  ze 40 na 28 snímků za sekundu.
+- **Sladění hodin.** Těsně před startem, ve stejném volání, se ve stránce
+  nastaví `performance.mark`. Táž značka je v trace, takže se z ní spočítá
+  posun obou hodin a pozná se i proces stránky. Snímky sondy pak leží
+  v mediánu 0,04 ms od snímků kompozitoru.
+- **Čtení po proudech.** Trace se po běhu čte po částech a ponechají se jen
+  řádky se snímky, značkou a výměnami displeje. K běhu se ukládá asi 120 kB.
+
+**Rozdvojené snímky.** Ke stejnému snímku displeje (číslu `frame_sequence`)
+může trace obsahovat dva záznamy PipelineReporter: běžný a rozdvojený
+(`FORKED`). Data ukazují:
+
+| technika, 2000 prvků, 4 s | snímky | jen běžný záznam | běžný + rozdvojený |
+|---|---:|---|---|
+| css-keyframes | 239 | 201 × PRESENTED_ALL | 38 × NO_UPDATE_DESIRED + PRESENTED_ALL |
+| waapi | 240 | 230 × PRESENTED_ALL | 10 × NO_UPDATE_DESIRED + PRESENTED_ALL |
+| css-transition | 240 | 104 × PRESENTED_PARTIAL, 25 × DROPPED | 111 × PRESENTED_ALL + PRESENTED_PARTIAL |
+| raf | 239 | 7 × PRESENTED_ALL | 231 × PRESENTED_ALL + PRESENTED_PARTIAL, 1 × PRESENTED_ALL + DROPPED |
+
+Stav `STATE_NO_UPDATE_DESIRED` u CSS klíčových snímků a WAAPI tedy neznamená,
+že se obraz nezměnil. V každém takovém snímku prezentoval rozdvojený záznam
+téhož čísla. Rozdvojený záznam nese aktualizaci od kompozitoru a prezentuje
+dřív (až o 83 ms) než běžný, který čeká na hlavní vlákno; když hlavní vlákno
+pro daný snímek nic nedodá, skončí běžný záznam jako `NO_UPDATE_DESIRED`.
+Vynechání rozdvojených záznamů by u CSS klíčových snímků vyřadilo 16 %
+snímků, které na displej šly.
+
+Proto se záznamy skládají podle čísla snímku (`frameOutcome`): snímek je
+prezentovaný, když prezentoval kterýkoli z jeho záznamů; zahozený, když ho
+některý zahodil a žádný neprezentoval; jinak bez aktualizace. Čas prezentace je
+nejdřívější z obou.
+
+Ověření proti výměnám celého displeje (`Graphics.Pipeline.DrawAndSwap`), které
+na záznamech PipelineReporter nezávisí: počet prezentovaných snímků se
+s počtem výměn shodoval přesně u všech čtyř technik, v podrobném trace
+(239, 215, 240, 239 snímků za 4 s) i v úsporném trace z nástroje (480, 475,
+480, 480 za 8 s). Výměny displeje se proto ukládají k běhu jako kontrola.
+
 ---
 
 ## Pilotní měření (září 2026)
@@ -238,7 +290,9 @@ nejhorší procento snímků už na 48 %.
 
 - **Jedno zařízení.** Všechna dosavadní data pocházejí z jednoho stroje, jednoho
   prohlížeče (Chrome 151) a jednoho grafického rozhraní (Metal).
-- **Kompozitor není vidět.** Čas hlavního vlákna pokrývá jen vlákno stránky.
+- **Kompozitor bez trace není vidět.** Sonda i čas hlavního vlákna pokrývají
+  jen vlákno stránky; snímky kompozitoru dává až `traceFrames`. Safari na
+  iPhonu trace nevystavuje.
 - **Vytížení grafické karty se čte z operačního systému**, protože ho prohlížeč
   nevystavuje: na macOS za celou grafiku (včetně plochy a ostatních aplikací),
   na Windows jen za proces grafiky prohlížeče, na Linuxu a Androidu vůbec.

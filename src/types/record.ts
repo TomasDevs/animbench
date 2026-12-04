@@ -93,10 +93,12 @@ export interface RunTrace {
   /** Trace clock minus page clock, in ms. */
   clockOffsetMs: number;
   rendererPid: number;
-  /** FORKED frames left out, counted so their absence is visible. */
-  forkedFrames: number;
-  /** Every frame from the start of the run, on the page clock. */
+  /** Reporters the per-frame merge did not expect; zero in a normal trace. */
+  extraReporters: number;
+  /** Every display frame from the start of the run, on the page clock. */
   frames: CompositorFrames;
+  /** Swaps of the whole display from the start of the run, as a cross-check. */
+  displaySwaps: number[];
 }
 
 export interface RunRecord {
