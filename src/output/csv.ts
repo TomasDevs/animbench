@@ -33,6 +33,22 @@ const REPORTED = [
   ["gpuIdleRatio", "mean"],
   ["gpuExtraRatio", "mean"],
   ["cpuSampleCount", "mean"],
+  // Empty when the batch ran without a trace. From the frames that moved the
+  // picture on the display, where the columns above are the main thread's.
+  ["movedRefreshRatio", "mean"],
+  ["movedMeanFps", "mean"],
+  ["movedFramesOverBudget", "mean"],
+  ["movedFramesOverBudgetRatio", "mean"],
+  ["movedP5Fps", "mean"],
+  ["movedP1Fps", "mean"],
+  ["movedMaxIntervalMs", "max"],
+  ["movedLatencyMs", "median"],
+  ["movedFrameCount", "mean"],
+  ["staleFrames", "mean"],
+  ["droppedFrames", "mean"],
+  ["noUpdateFrames", "mean"],
+  ["displayFrameCount", "mean"],
+  ["displaySwapCount", "mean"],
 ] as const;
 
 function escapeCell(value: string): string {

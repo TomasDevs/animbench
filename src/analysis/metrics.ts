@@ -1,9 +1,15 @@
 import { readSteadyStateWindow } from "../types/contract.js";
 import type { RunRecord } from "../types/record.js";
 import { computeCpuMetrics, type CpuMetrics } from "./cpu.js";
+import { computeCompositorMetrics, type CompositorMetrics } from "./compositor.js";
 import { frameIntervals, mean, percentile, standardDeviation } from "./statistics.js";
 
-export interface RunMetrics extends CpuMetrics {
+/**
+ * Metrics without a prefix come from the probe, the main thread's view.
+ * Metrics prefixed `moved` come from the trace, the display's view; they are
+ * NaN for runs recorded without one.
+ */
+export interface RunMetrics extends CpuMetrics, CompositorMetrics {
   /** GPU utilisation with the scene still, as a share. */
   gpuIdleRatio: number;
   /** GPU utilisation during the window above the idle reading of the same run. */
@@ -130,6 +136,7 @@ export function computeRunMetrics(record: RunRecord): RunMetrics | null {
 
   return {
     ...cpu,
+    ...computeCompositorMetrics(record, budgetMs, refreshRateHz),
     gpuIdleRatio,
     gpuExtraRatio: cpu.gpuBusyRatio - gpuIdleRatio,
     frameCount: timestamps.length,

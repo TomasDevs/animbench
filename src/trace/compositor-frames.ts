@@ -20,7 +20,7 @@
  * reporter, which presents first, while the regular one waits for the main
  * thread or ends as STATE_NO_UPDATE_DESIRED. Counting regular reporters alone
  * therefore misses frames that reached the display. Both are kept, merged per
- * frame sequence; see `frameOutcome`.
+ * frame sequence, each with its own state and flags; see `frameOutcome`.
  */
 
 export const TRACE_CATEGORIES = [
@@ -33,42 +33,87 @@ export const TRACE_CATEGORIES = [
 export const ANCHOR_MARK = "animbench-anchor";
 
 /**
- * One entry per display frame (frame sequence), in columns rather than an
- * array of objects: a run holds over a thousand frames, and NDJSON repeats
- * every key of every object.
+ * One-letter codes for PipelineReporter states. A run holds over a thousand
+ * frames per reporter; written out, the state names alone made a record of
+ * 120 kB and a block of runs close to GitHub's file size limit.
+ */
+export const STATE_CODES = {
+  STATE_PRESENTED_ALL: "A",
+  STATE_PRESENTED_PARTIAL: "P",
+  STATE_DROPPED: "D",
+  STATE_NO_UPDATE_DESIRED: "N",
+} as const;
+/** Code for a frame without a reporter of that kind. */
+export const NO_REPORTER = "-";
+/** Code for a state not in STATE_CODES; its name is listed in `otherStates`. */
+export const OTHER_STATE = "?";
+
+/** Digit per frame: the sum of these for the reporter's animation flags. */
+export const FLAG_COMPOSITOR_ANIMATION = 1;
+export const FLAG_MAIN_ANIMATION = 2;
+
+/**
+ * One entry per display frame (frame sequence). Numbers are arrays; states and
+ * flags are strings with one character per frame, at the same index.
  */
 export interface CompositorFrames {
   /** BeginFrame sequence number from the trace, unique per display frame. */
   sequence: number[];
   /** When the frame began (vsync), on the page clock in ms, like the probe's timestamps. */
   begin: number[];
-  /** Earliest presentation of the frame by any of its reporters; null if not presented. */
-  presentedAt: (number | null)[];
-  /** State of the regular reporter, e.g. STATE_PRESENTED_ALL; null if there was none. */
-  state: (string | null)[];
-  /** State of the FORKED reporter of the same frame; null if the frame was not forked. */
-  forkedState: (string | null)[];
-  /** Any reporter of the frame advanced an animation running on the compositor. */
-  compositorAnimation: boolean[];
-  /** Any reporter of the frame advanced an animation driven from the main thread. */
-  mainAnimation: boolean[];
+  /**
+   * Milliseconds from `begin` to the earliest presentation that moved the
+   * picture (see `frameOutcome`); null when no reporter did.
+   */
+  movedAfterMs: (number | null)[];
+  /** Regular reporter's state as a code from STATE_CODES, NO_REPORTER or OTHER_STATE. */
+  regular: string;
+  /** FORKED reporter's state, coded the same way. */
+  forked: string;
+  /** Regular reporter's animation flags as a digit (FLAG_* summed). */
+  regularFlags: string;
+  /** FORKED reporter's animation flags, coded the same way. */
+  forkedFlags: string;
+  /** Names of states coded OTHER_STATE, so nothing unexpected is silently lost. */
+  otherStates: string[];
 }
 
-export type FrameOutcome = "presented" | "dropped" | "no-update";
-
 /**
- * What the viewer got at this vsync. Presented when any reporter presented,
- * because the display showed new content then; dropped when a reporter
- * dropped it and none presented; otherwise nothing was due to change.
+ * What the viewer got at this vsync:
  *
- * Validated against the display's own swaps (Graphics.Pipeline.DrawAndSwap):
- * on four techniques the presented count matched the swap count exactly
- * (239, 215, 240 and 239 frames), while regular reporters alone did not.
+ * - `moved`: a reporter presented the whole update (PRESENTED_ALL), or
+ *   presented part of it while advancing a compositor animation
+ *   (PRESENTED_PARTIAL with the compositor flag). The picture moved.
+ * - `stale`: a reporter presented, but only a partial update without a
+ *   compositor animation. With a script-driven technique this is a frame the
+ *   main thread missed: the display swapped, yet showed the old positions.
+ * - `dropped`: a reporter dropped the frame and none presented.
+ * - `no-update`: neither reporter had anything to present. With every element
+ *   in motion, as inside a steady-state window, the picture stood still.
+ *
+ * Presented frames (moved plus stale) were validated against the display's
+ * own swaps (Graphics.Pipeline.DrawAndSwap): on four techniques the counts
+ * matched exactly, while regular reporters alone did not.
  */
-export function frameOutcome(state: string | null, forkedState: string | null): FrameOutcome {
-  const states = [state, forkedState].filter((value): value is string => value !== null);
-  if (states.some((value) => value.startsWith("STATE_PRESENTED"))) return "presented";
-  if (states.includes("STATE_DROPPED")) return "dropped";
+export type FrameOutcome = "moved" | "stale" | "dropped" | "no-update";
+
+function reporterMoved(code: string, flags: number): boolean {
+  return code === STATE_CODES.STATE_PRESENTED_ALL ||
+    (code === STATE_CODES.STATE_PRESENTED_PARTIAL && (flags & FLAG_COMPOSITOR_ANIMATION) !== 0);
+}
+
+function reporterPresented(code: string): boolean {
+  return code === STATE_CODES.STATE_PRESENTED_ALL || code === STATE_CODES.STATE_PRESENTED_PARTIAL;
+}
+
+export function frameOutcome(frames: CompositorFrames, index: number): FrameOutcome {
+  const regular = frames.regular[index] ?? NO_REPORTER;
+  const forked = frames.forked[index] ?? NO_REPORTER;
+  const regularFlags = Number(frames.regularFlags[index] ?? 0);
+  const forkedFlags = Number(frames.forkedFlags[index] ?? 0);
+  if (reporterMoved(regular, regularFlags) || reporterMoved(forked, forkedFlags)) return "moved";
+  if (reporterPresented(regular) || reporterPresented(forked)) return "stale";
+  if (regular === STATE_CODES.STATE_DROPPED || forked === STATE_CODES.STATE_DROPPED) return "dropped";
   return "no-update";
 }
 
@@ -204,16 +249,19 @@ export class TraceLineFilter {
       }
     }
 
+    interface Reporter {
+      code: string;
+      flags: number;
+      end: number | undefined;
+    }
     interface Merged {
       sequence: number;
       begin: number;
-      presentedAt: number | null;
-      state: string | null;
-      forkedState: string | null;
-      compositorAnimation: boolean;
-      mainAnimation: boolean;
+      regular: Reporter | null;
+      forked: Reporter | null;
     }
     const merged = new Map<string, Merged>();
+    const otherStates = new Set<string>();
     let extraReporters = 0;
 
     for (const event of own) {
@@ -226,46 +274,47 @@ export class TraceLineFilter {
         continue;
       }
       const key = `${reporter.frame_source ?? ""}:${sequence}`;
-      const frame =
-        merged.get(key) ??
-        ({
-          sequence,
-          begin: event.ts as number,
-          presentedAt: null,
-          state: null,
-          forkedState: null,
-          compositorAnimation: false,
-          mainAnimation: false,
-        } satisfies Merged);
+      const frame = merged.get(key) ?? { sequence, begin: event.ts as number, regular: null, forked: null };
       merged.set(key, frame);
 
-      const state = reporter.state ?? "unknown";
-      const forked = reporter.frame_type === "FORKED";
-      if (forked ? frame.forkedState !== null : frame.state !== null) {
+      const kind = reporter.frame_type === "FORKED" ? "forked" : "regular";
+      if (frame[kind] !== null) {
         extraReporters++;
         continue;
       }
-      if (forked) frame.forkedState = state;
-      else frame.state = state;
-
+      const state = reporter.state ?? "unknown";
+      const code = (STATE_CODES as Record<string, string>)[state] ?? OTHER_STATE;
+      if (code === OTHER_STATE) otherStates.add(state);
+      frame[kind] = {
+        code,
+        flags:
+          (reporter.has_compositor_animation === true ? FLAG_COMPOSITOR_ANIMATION : 0) +
+          (reporter.has_main_animation === true ? FLAG_MAIN_ANIMATION : 0),
+        end: endOf.get(event),
+      };
       frame.begin = Math.min(frame.begin, event.ts as number);
-      frame.compositorAnimation ||= reporter.has_compositor_animation === true;
-      frame.mainAnimation ||= reporter.has_main_animation === true;
-      const end = endOf.get(event);
-      if (state.startsWith("STATE_PRESENTED") && end !== undefined) {
-        frame.presentedAt = frame.presentedAt === null ? end : Math.min(frame.presentedAt, end);
-      }
     }
 
     const ordered = [...merged.values()].sort((a, b) => a.begin - b.begin);
+    const codeOf = (reporter: Reporter | null) => reporter?.code ?? NO_REPORTER;
+    const flagsOf = (reporter: Reporter | null) => String(reporter?.flags ?? 0);
+    const movedAfter = (frame: Merged): number | null => {
+      const ends = [frame.regular, frame.forked]
+        .filter((reporter): reporter is Reporter => reporter !== null && reporterMoved(reporter.code, reporter.flags))
+        .map((reporter) => reporter.end)
+        .filter((end): end is number => end !== undefined);
+      return ends.length ? Math.round((Math.min(...ends) - frame.begin)) / 1000 : null;
+    };
+
     const frames: CompositorFrames = {
       sequence: ordered.map((frame) => frame.sequence),
       begin: ordered.map((frame) => toPage(frame.begin)),
-      presentedAt: ordered.map((frame) => (frame.presentedAt === null ? null : toPage(frame.presentedAt))),
-      state: ordered.map((frame) => frame.state),
-      forkedState: ordered.map((frame) => frame.forkedState),
-      compositorAnimation: ordered.map((frame) => frame.compositorAnimation),
-      mainAnimation: ordered.map((frame) => frame.mainAnimation),
+      movedAfterMs: ordered.map(movedAfter),
+      regular: ordered.map((frame) => codeOf(frame.regular)).join(""),
+      forked: ordered.map((frame) => codeOf(frame.forked)).join(""),
+      regularFlags: ordered.map((frame) => flagsOf(frame.regular)).join(""),
+      forkedFlags: ordered.map((frame) => flagsOf(frame.forked)).join(""),
+      otherStates: [...otherStates].sort(),
     };
 
     const displaySwaps = this.#swaps

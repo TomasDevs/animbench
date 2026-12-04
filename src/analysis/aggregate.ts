@@ -157,6 +157,20 @@ const METRIC_KEYS = [
   "gpuIdleRatio",
   "gpuExtraRatio",
   "cpuSampleCount",
+  "movedFrameCount",
+  "staleFrames",
+  "droppedFrames",
+  "noUpdateFrames",
+  "displayFrameCount",
+  "movedMeanFps",
+  "movedRefreshRatio",
+  "movedFramesOverBudget",
+  "movedFramesOverBudgetRatio",
+  "movedP5Fps",
+  "movedP1Fps",
+  "movedMaxIntervalMs",
+  "movedLatencyMs",
+  "displaySwapCount",
 ] as const satisfies readonly (keyof RunMetrics)[];
 
 function aggregateValues(values: number[]): AggregatedMetric {

@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ANCHOR_MARK, TraceLineFilter, frameOutcome } from "../src/trace/compositor-frames.js";
+import {
+  ANCHOR_MARK,
+  FLAG_COMPOSITOR_ANIMATION,
+  FLAG_MAIN_ANIMATION,
+  OTHER_STATE,
+  TraceLineFilter,
+  frameOutcome,
+  type CompositorFrames,
+} from "../src/trace/compositor-frames.js";
 import { parseConfig } from "../src/config/load.js";
 import { aggregateRuns } from "../src/analysis/aggregate.js";
 import { buildCsv } from "../src/output/csv.js";
@@ -69,7 +77,7 @@ function filterOf(events: object[], chunkSize = Infinity): TraceLineFilter {
   return filter;
 }
 
-test("frames are moved onto the page clock through the anchor", () => {
+test("frames are put on the page clock through the anchor", () => {
   const extracted = filterOf([
     anchor(100),
     reporter("b", 116.667, "0x1"),
@@ -78,7 +86,7 @@ test("frames are moved onto the page clock through the anchor", () => {
   assert.ok(extracted);
   assert.equal(extracted.clockOffsetMs, OFFSET_US / 1000);
   assert.deepEqual(extracted.frames.begin, [116.667]);
-  assert.deepEqual(extracted.frames.presentedAt, [150]);
+  assert.deepEqual(extracted.frames.movedAfterMs, [33.333]);
 });
 
 test("only the anchor's renderer counts, and only from the anchor on", () => {
@@ -103,32 +111,35 @@ test("an end pairs with the earliest open begin of the same id", () => {
     reporter("e", 50, "0xa"),
     reporter("b", 60, "0xa", { sequence: 3 }),
   ]).extract(0);
-  assert.deepEqual(extracted?.frames.presentedAt, [40, 50, null]);
+  assert.deepEqual(extracted?.frames.movedAfterMs, [30, 30, null]);
 });
 
-test("a forked twin is merged into its frame, not left out", () => {
+test("a forked twin is merged into its frame, each with its own state and flags", () => {
   // The regular reporter waits for the main thread and ends with no update;
   // the forked one carries the compositor's update and presents first. This
   // is what css-keyframes produced in 38 of 239 frames.
   const extracted = filterOf([
     anchor(0),
     reporter("b", 10, "0x1", { sequence: 7, state: "STATE_NO_UPDATE_DESIRED", main: false }),
-    reporter("b", 10, "0x2", { sequence: 7, state: "STATE_PRESENTED_ALL", frameType: "FORKED", compositor: true }),
+    reporter("b", 10, "0x2", { sequence: 7, state: "STATE_PRESENTED_ALL", frameType: "FORKED", compositor: true, main: false }),
     reporter("e", 40, "0x2"),
     reporter("e", 60, "0x1"),
   ]).extract(0);
   assert.ok(extracted);
   const { frames } = extracted;
   assert.deepEqual(frames.sequence, [7]);
-  assert.deepEqual(frames.state, ["STATE_NO_UPDATE_DESIRED"]);
-  assert.deepEqual(frames.forkedState, ["STATE_PRESENTED_ALL"]);
-  assert.deepEqual(frames.presentedAt, [40]);
-  assert.deepEqual(frames.compositorAnimation, [true]);
-  assert.equal(frameOutcome(frames.state[0] ?? null, frames.forkedState[0] ?? null), "presented");
+  assert.equal(frames.regular, "N");
+  assert.equal(frames.forked, "A");
+  assert.equal(frames.regularFlags, "0");
+  assert.equal(frames.forkedFlags, String(FLAG_COMPOSITOR_ANIMATION));
+  assert.deepEqual(frames.movedAfterMs, [30]);
+  assert.equal(frameOutcome(frames, 0), "moved");
   assert.equal(extracted.extraReporters, 0);
 });
 
-test("the earliest presentation of a frame wins", () => {
+test("latency is taken from the earliest presentation that moved the picture", () => {
+  // The forked reporter presents first, but only a partial update without a
+  // compositor animation: the picture did not move until the regular one.
   const extracted = filterOf([
     anchor(0),
     reporter("b", 10, "0x1", { sequence: 1, state: "STATE_PRESENTED_ALL" }),
@@ -136,7 +147,7 @@ test("the earliest presentation of a frame wins", () => {
     reporter("e", 30, "0x2"),
     reporter("e", 80, "0x1"),
   ]).extract(0);
-  assert.deepEqual(extracted?.frames.presentedAt, [30]);
+  assert.deepEqual(extracted?.frames.movedAfterMs, [70]);
 });
 
 test("a third reporter for one frame is counted rather than merged", () => {
@@ -149,14 +160,38 @@ test("a third reporter for one frame is counted rather than merged", () => {
   assert.equal(extracted?.frames.sequence.length, 1);
 });
 
-test("outcome: presented by either reporter, else dropped, else no update", () => {
-  assert.equal(frameOutcome("STATE_PRESENTED_PARTIAL", null), "presented");
-  assert.equal(frameOutcome("STATE_DROPPED", "STATE_PRESENTED_ALL"), "presented");
-  assert.equal(frameOutcome("STATE_NO_UPDATE_DESIRED", "STATE_PRESENTED_ALL"), "presented");
-  assert.equal(frameOutcome("STATE_DROPPED", null), "dropped");
-  assert.equal(frameOutcome("STATE_NO_UPDATE_DESIRED", "STATE_DROPPED"), "dropped");
-  assert.equal(frameOutcome("STATE_NO_UPDATE_DESIRED", null), "no-update");
-  assert.equal(frameOutcome(null, "STATE_PRESENTED_ALL"), "presented");
+test("an unknown state is coded and named, not lost", () => {
+  const extracted = filterOf([anchor(0), reporter("b", 10, "0x1", { state: "STATE_SOMETHING_NEW" })]).extract(0);
+  assert.equal(extracted?.frames.regular, OTHER_STATE);
+  assert.deepEqual(extracted?.frames.otherStates, ["STATE_SOMETHING_NEW"]);
+});
+
+function oneFrame(regular: string, forked: string, regularFlags = 0, forkedFlags = 0): CompositorFrames {
+  return {
+    sequence: [1],
+    begin: [0],
+    movedAfterMs: [null],
+    regular,
+    forked,
+    regularFlags: String(regularFlags),
+    forkedFlags: String(forkedFlags),
+    otherStates: [],
+  };
+}
+
+test("outcome: moved needs a whole update or a partial one that advanced a compositor animation", () => {
+  const C = FLAG_COMPOSITOR_ANIMATION;
+  const M = FLAG_MAIN_ANIMATION;
+  assert.equal(frameOutcome(oneFrame("A", "-"), 0), "moved");
+  assert.equal(frameOutcome(oneFrame("N", "A", 0, C), 0), "moved", "css-keyframes: forked twin moved it");
+  assert.equal(frameOutcome(oneFrame("P", "-", C + M), 0), "moved", "css-transition: compositor moved it");
+  // raf: the main thread missed, the display swapped but showed old positions.
+  assert.equal(frameOutcome(oneFrame("D", "P", M, M), 0), "stale");
+  assert.equal(frameOutcome(oneFrame("P", "-", M), 0), "stale");
+  assert.equal(frameOutcome(oneFrame("D", "-"), 0), "dropped");
+  assert.equal(frameOutcome(oneFrame("N", "D"), 0), "dropped");
+  assert.equal(frameOutcome(oneFrame("N", "-"), 0), "no-update");
+  assert.equal(frameOutcome(oneFrame("-", "A"), 0), "moved");
 });
 
 test("display swaps are kept on the page clock from the anchor on", () => {
@@ -180,15 +215,15 @@ test("the first event, sharing its line with the document opening, is read", () 
   assert.equal(filter.extract(0)?.frames.begin.length, 1);
 });
 
-test("state and animation flags travel with each frame", () => {
+test("flags of each reporter are kept as digits", () => {
   const extracted = filterOf([
     anchor(0),
     reporter("b", 10, "0x1", { state: "STATE_PRESENTED_PARTIAL", compositor: true, main: true }),
     reporter("b", 27, "0x2", { state: "STATE_NO_UPDATE_DESIRED", compositor: false, main: false }),
   ]).extract(0);
-  assert.deepEqual(extracted?.frames.state, ["STATE_PRESENTED_PARTIAL", "STATE_NO_UPDATE_DESIRED"]);
-  assert.deepEqual(extracted?.frames.compositorAnimation, [true, false]);
-  assert.deepEqual(extracted?.frames.mainAnimation, [true, false]);
+  assert.equal(extracted?.frames.regular, "PN");
+  assert.equal(extracted?.frames.regularFlags, `${FLAG_COMPOSITOR_ANIMATION + FLAG_MAIN_ANIMATION}0`);
+  assert.equal(extracted?.frames.forked, "--");
 });
 
 test("events split across stream chunks are still read", () => {

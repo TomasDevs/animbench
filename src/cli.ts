@@ -18,7 +18,6 @@ import { DEFAULT_BROWSER, DEFAULT_TIMING } from "./types/config.js";
 import type { UniversalSettings } from "./probe/universal.js";
 import { universalFromArgs } from "./cli/universal-args.js";
 import { installBrowser, isMissingBrowser, readOwnVersion } from "./cli/package-info.js";
-import { frameOutcome } from "./trace/compositor-frames.js";
 import type { RunEnvironment, RunRecord } from "./types/record.js";
 
 function printGpuStatus(status: GpuStatus): void {
@@ -163,23 +162,25 @@ async function commandRun(
       console.log(`Meta:          ${JSON.stringify(result.meta)}`);
 
       const trace = outcome.measured.trace;
-      if (trace) {
-        const { frames } = trace;
-        const outcomes = new Map<string, number>();
-        frames.state.forEach((state, index) => {
-          const outcome = frameOutcome(state, frames.forkedState[index] ?? null);
-          outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1);
-        });
-        const span = result.endTime - result.startTime;
-        const presented = outcomes.get("presented") ?? 0;
+      const metrics = trace ? computeRunMetrics(record) : null;
+      if (trace && metrics) {
+        const span = metrics.trimmed ? "steady-state window" : "whole run";
+        console.log("");
+        console.log(`Over the ${span}:`);
         console.log(
-          `Compositor:    ${presented} of ${frames.begin.length} frames presented ` +
-            `(${((presented / span) * 1000).toFixed(1)}/s, whole run), ` +
-            `${trace.displaySwaps.length} display swaps, trace ${(trace.bytes / 1e6).toFixed(1)} MB`,
+          `  main thread  ${metrics.meanFps.toFixed(1)} fps, refresh ratio ${metrics.refreshRatio.toFixed(3)} ` +
+            `(probe, ${metrics.frameCount} frames)`,
         );
-        for (const [outcome, count] of [...outcomes].sort((a, b) => b[1] - a[1])) {
-          console.log(`               ${outcome} ${count}`);
-        }
+        console.log(
+          `  display      ${metrics.movedMeanFps.toFixed(1)} fps, refresh ratio ${metrics.movedRefreshRatio.toFixed(3)} ` +
+            `(trace, ${metrics.movedFrameCount} of ${metrics.displayFrameCount} frames moved, ` +
+            `${metrics.displaySwapCount} display swaps)`,
+        );
+        console.log(
+          `  not moved    ${metrics.staleFrames} stale, ${metrics.droppedFrames} dropped, ` +
+            `${metrics.noUpdateFrames} without update; latency ${metrics.movedLatencyMs.toFixed(1)} ms; ` +
+            `trace ${(trace.bytes / 1e6).toFixed(1)} MB`,
+        );
       }
 
       const samples = outcome.measured.cpuSamples;
