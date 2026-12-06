@@ -1,6 +1,6 @@
 # animbench — stav nástroje a metodická rozhodnutí
 
-Stav k 4. 12. 2026. Jak nástroj používat, popisuje [návod](navod.md). Tento
+Stav k 5. 12. 2026. Jak nástroj používat, popisuje [návod](navod.md). Tento
 dokument zaznamenává, **proč** je nástroj takový, jaký je: každé metodické
 rozhodnutí spolu s měřením, které k němu vedlo. Slouží jako podklad pro
 metodickou kapitolu práce.
@@ -11,18 +11,18 @@ metodickou kapitolu práce.
 
 | oblast | stav |
 |---|---|
-| vydání | 0.2.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.0); závěrečné měření běží na této verzi |
+| vydání | 0.2.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.0); závěrečné měření běží na této verzi. V `main` je navíc oprava hlášky v `install-browser`, která měření neovlivňuje; vyjde jako 0.2.1 až po závěrečném měření |
 | měření časování snímků | hotovo |
 | univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
-| snímky na displeji z trace | hotovo: metriky `moved…`, negativní kontrola ověřena; režii změří blok D10 v animbench-lab |
+| snímky na displeji z trace | hotovo: metriky `moved…`, negativní kontrola ověřena, režie záznamu změřena v animbench-lab (D10, bez měřitelného vlivu) |
 | ořez na ustálené okno | hotovo |
 | vytížení procesoru (CDP) | hotovo, režie ověřena |
 | automatický záznam stroje a napájení | hotovo (macOS ověřen na stroji) |
-| testy | 180; prvních 97 ověřených mutacemi |
+| testy | 183; prvních 97 ověřených mutacemi |
 | pilotní měření | hotovo — 429 běhů, bez CPU vzorkování |
 | Android | hotovo, ověřeno na emulátoru — **čeká na skutečný telefon** |
 | zařízení a napájení v CSV, slučování sad | hotovo |
-| závěrečné měření | **čeká** na dokončení aplikace a Androidu |
+| závěrečné měření | **probíhá** v animbench-lab na 0.2.0 (MacBook Air, vestavěný displej 60 Hz); blok D10 hotový. Android čeká na telefon |
 
 ---
 
@@ -277,9 +277,21 @@ limitem GitHubu 50 MB na soubor.
 
 **Režie záznamu.** `traceFrames: "both"` změří každou kombinaci se záznamem
 i bez něj v jedné promíchané dávce, každou variantu s vlastním rozehřívacím
-během. Běhy se záznamem a bez něj se nikdy nesdružují. Režii změří blok
-`d10-trace-overhead` v animbench-lab, s pravidlem stanoveným předem v plánu
-měření. Zpomalení procesoru (`browser.cpuThrottlingRate`) slouží jen
+během. Běhy se záznamem a bez něj se nikdy nesdružují. Režii změřil blok
+`d10-trace-overhead` v animbench-lab s pravidlem stanoveným předem v plánu
+měření: záznam se smí používat bez úprav, pokud rozdíl `refreshRatio` sondy
+mezi variantami leží celý v ±0,02.
+
+| technika, 2000 prvků | rozdíl `refreshRatio` | 95% interval |
+|---|---:|---|
+| raf | 0,0000 | [0; 0] |
+| css-transition | +0,0007 | [−0,0069; +0,0117] |
+
+40 platných běhů, dávka `d325f35c`, animbench 0.2.0, Chromium 151.0.7922.34,
+vestavěný displej MacBooku 60 Hz. Oba intervaly leží uvnitř ±0,02, úsporný
+záznam tedy měření měřitelně neovlivňuje a používá se beze změny. Pro srovnání:
+podrobný trace (rozhodnutí 13) zpomalil `css-transition` ze 40 na 28 snímků za
+sekundu. Zpomalení procesoru (`browser.cpuThrottlingRate`) slouží jen
 k negativní kontrole a takové běhy se také sdružují zvlášť.
 
 ### 15. Verze nástroje i prohlížeče jsou připnuté a zapsané u každého běhu
@@ -347,13 +359,66 @@ nejhorší procento snímků už na 48 %.
 
 ---
 
+## Dosavadní zjištění pro práci
+
+Stav k 5. 12. 2026. Data pocházejí z jednoho stroje (MacBook Air M3, Chrome 151)
+a negativní kontrola má jeden běh na techniku, takže jde o pracovní zjištění.
+Potvrdí je, nebo vyvrátí, závěrečné měření.
+
+**Pro metodickou kapitolu:**
+
+1. **Frekvence z requestAnimationFrame podhodnocuje animace na kompozitoru.**
+   `css-transition` při 2000 prvcích: sonda kolem 40 snímků za sekundu, displej
+   60 (rozhodnutí 13). Běžné měřiče fps počítají právě volání
+   requestAnimationFrame, takže animaci na kompozitoru ukážou horší, než ji
+   vidí uživatel. Proto nástroj čte snímky displeje z trace.
+2. **Prezentovaný snímek neznamená, že se obraz pohnul.** Přetížený `raf`
+   vyměnil displej i se starými polohami (29 zastaralých snímků v jednom běhu),
+   takže pouhý počet prezentovaných snímků plynulost nadsadí. Naopak vynechání
+   rozdvojených záznamů by u `css-keyframes` ztratilo 16 % snímků, které na
+   displej šly (rozhodnutí 13 a 14).
+3. **Měření může měřené ovlivnit.** Podrobný trace, jaký nahrává panel
+   Performance v DevTools, zpomalil `css-transition` ze 40 na 28 snímků za
+   sekundu. Úsporný záznam nástroje měřitelnou režii nemá (D10, rozhodnutí 14).
+   Vzorkování procesoru po 100 ms výsledek posunulo, po 1000 ms ne
+   (rozhodnutí 10). Profil z DevTools se proto nedá brát jako měření
+   plynulosti.
+4. **Statistika.** Nejdelší snímek je jen doprovodný údaj (variační koeficient
+   59,5 %, rozhodnutí 4). Medián u techniky vynechávající snímky přeskakuje mezi
+   jedním a dvěma rozpočty (rozhodnutí 9). 1. percentil potřebuje kolem
+   300 vzorků (rozhodnutí 6). Stabilní jsou `refreshRatio` a podíl snímků nad
+   rozpočtem.
+
+**Pro výsledky a diskusi:**
+
+5. **Animace předaná kompozitoru nezávisí na zátěži hlavního vlákna.** Při
+   čtyřikrát zpomaleném procesoru klesl `raf` na 27 snímků za sekundu na sondě
+   i na displeji, kdežto `css-transition`, `css-keyframes` a `waapi` držely na
+   displeji 60, přestože jejich hlavní vlákno kleslo na 11–26 (negativní
+   kontrola, rozhodnutí 14). Měření tak přímo dokládá teoretické tvrzení
+   o kompozitoru.
+6. **Plynulost a náročnost jsou dvě různé veličiny.** `css-transition` je na
+   displeji plynulá, ale hlavní vlákno zatěžuje ze všech technik nejvíc: při
+   zpomalení na něm zbylo 11 snímků za sekundu, u ostatních 22–26. V pilotu
+   bylo hlavní vlákno vytížené na 81 % proti 59 % u `raf`. Uživatel rozdíl
+   nevidí, ale stránce zbývá méně výkonu pro skripty a odezvu na vstup.
+   Závěrečné měření se vzorkováním procesoru ověří, zda to platí napříč
+   složitostí scény a zařízeními; pak jde o hlavní závěr práce.
+
+**Vedlejší pozorování, zatím neinterpretovat:** doba od vsync po snímek, který
+posunul obraz (`movedLatencyMs`), vychází kolem 57 ms u všech technik a kolem
+90 ms u zpomaleného `raf`. Pravděpodobně jde hlavně o vlastnost prohlížeče
+spuštěného přes Playwright na tomto stroji (viz omezení), ne o techniku.
+
+---
+
 ## Známá omezení
 
 - **Jedno zařízení.** Všechna dosavadní data pocházejí z jednoho stroje, jednoho
   prohlížeče (Chrome 151) a jednoho grafického rozhraní (Metal).
 - **Kompozitor bez trace není vidět.** Sonda i čas hlavního vlákna pokrývají
   jen vlákno stránky; snímky na displeji dává až `traceFrames`. Safari na
-  iPhonu trace nevystavuje. Režie záznamu se teprve změří (rozhodnutí 14).
+  iPhonu trace nevystavuje.
 - **Vytížení grafické karty se čte z operačního systému**, protože ho prohlížeč
   nevystavuje: na macOS za celou grafiku (včetně plochy a ostatních aplikací),
   na Windows jen za proces grafiky prohlížeče, na Linuxu a Androidu vůbec.
