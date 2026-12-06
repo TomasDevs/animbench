@@ -1,6 +1,6 @@
 # animbench — stav nástroje a metodická rozhodnutí
 
-Stav k 5. 12. 2026. Jak nástroj používat, popisuje [návod](navod.md). Tento
+Stav k 6. 12. 2026. Jak nástroj používat, popisuje [návod](navod.md). Tento
 dokument zaznamenává, **proč** je nástroj takový, jaký je: každé metodické
 rozhodnutí spolu s měřením, které k němu vedlo. Slouží jako podklad pro
 metodickou kapitolu práce.
@@ -22,7 +22,7 @@ metodickou kapitolu práce.
 | pilotní měření | hotovo — 429 běhů, bez CPU vzorkování |
 | Android | hotovo, ověřeno na emulátoru — **čeká na skutečný telefon** |
 | zařízení a napájení v CSV, slučování sad | hotovo |
-| závěrečné měření | **probíhá** v animbench-lab na 0.2.0 (MacBook Air, vestavěný displej 60 Hz); blok D10 hotový. Android čeká na telefon |
+| závěrečné měření | **probíhá** v animbench-lab na 0.2.0 (MacBook Air, vestavěný displej 60 Hz); 1 430 běhů na síti, 0 zahozených; blok Lottie změřen znovu po opravě aplikace (D14). Android čeká na telefon |
 
 ---
 
@@ -291,7 +291,36 @@ mezi variantami leží celý v ±0,02.
 vestavěný displej MacBooku 60 Hz. Oba intervaly leží uvnitř ±0,02, úsporný
 záznam tedy měření měřitelně neovlivňuje a používá se beze změny. Pro srovnání:
 podrobný trace (rozhodnutí 13) zpomalil `css-transition` ze 40 na 28 snímků za
-sekundu. Zpomalení procesoru (`browser.cpuThrottlingRate`) slouží jen
+sekundu.
+
+**Doklad z měření: chyba v měřené stránce, kterou sonda nevidí.** Blok Lottie
+v animbench-lab dal podle sondy 60 snímků za sekundu (`refreshRatio` ≈ 1,0),
+ale `movedRefreshRatio` jen 0,330 při 500 prvcích a 0,233 při 2000. Rozpis po
+sekundách ukázal, že nejde o nižší frekvenci. Obraz se hýbal 60 snímky za
+sekundu, pak se na 10–15 s úplně zastavil (snímky bez aktualizace, žádná
+výměna displeje) a pak zase pokračoval:
+
+| grid 500, sekunda běhu | 0–5 | 6 | 7–18 | 19 | 20–23 |
+|---|---|---|---|---|---|
+| snímky, které posunuly obraz | 60/s | 9 | 0 | 28 | 60/s |
+
+Příčinou byl dokument Lottie v aplikaci: poloha vrstvy nesla jen posun
+animace, bez výchozí polohy prvku. Všechny prvky tak ležely na sobě v rohu
+plátna a v části cyklu z něj celé vyjely. Geometrie sedí přesně: u grid 500
+vychází mezera 6,12–19,52 s, naměřeno 6,1–19,5 s; u grid 2000 vychází
+10,8–26,3 s, naměřeno 10,9–26,3 s. Proto byl i počet posunutých snímků ve
+všech deseti opakováních totožný. Po opravě (D14 v plánu měření animbench-lab,
+dávka `103e5fec`, 60 platných běhů, 0 zahozených) mají všechny kombinace
+nulový počet snímků bez aktualizace. Počet výměn displeje se shoduje
+s posunutými snímky (grid 2000: 1192,8 proti 1193,0) a `movedRefreshRatio`
+vychází 1,0 do 500 prvků a 0,994 při 2000. Kontrola všech bloků
+v `data/final` žádnou podobnou chybu nenašla.
+
+Sonda počítá volání requestAnimationFrame, ne změny obrazu, takže stránku, ve
+které se nic nehýbe, ukáže jako plynulou. Počet snímků bez aktualizace
+v ustáleném okně slouží proto i jako kontrola měřené stránky.
+
+Zpomalení procesoru (`browser.cpuThrottlingRate`) slouží jen
 k negativní kontrole a takové běhy se také sdružují zvlášť.
 
 ### 15. Verze nástroje i prohlížeče jsou připnuté a zapsané u každého běhu
@@ -371,7 +400,10 @@ Potvrdí je, nebo vyvrátí, závěrečné měření.
    `css-transition` při 2000 prvcích: sonda kolem 40 snímků za sekundu, displej
    60 (rozhodnutí 13). Běžné měřiče fps počítají právě volání
    requestAnimationFrame, takže animaci na kompozitoru ukážou horší, než ji
-   vidí uživatel. Proto nástroj čte snímky displeje z trace.
+   vidí uživatel. Proto nástroj čte snímky displeje z trace. Chybovat může
+   i opačným směrem: sonda počítá volání, ne změny obrazu, takže chybný
+   dokument Lottie, v němž obraz víc než polovinu okna stál, ukázala jako
+   60 snímků za sekundu (rozhodnutí 14).
 2. **Prezentovaný snímek neznamená, že se obraz pohnul.** Přetížený `raf`
    vyměnil displej i se starými polohami (29 zastaralých snímků v jednom běhu),
    takže pouhý počet prezentovaných snímků plynulost nadsadí. Naopak vynechání
@@ -444,6 +476,10 @@ spuštěného přes Playwright na tomto stroji (viz omezení), ne o techniku.
 ---
 
 ## Co zbývá
+
+Po závěrečném měření vydat 0.2.1: oprava hlášky v `install-browser` (už
+v `main`) a zvážit varování, když jsou v ustáleném okně snímky bez
+aktualizace.
 
 1. **Android na skutečném telefonu** — jeden zkušební běh podle návodu,
    včetně bezdrátového ladění pro měření na baterii, které zatím ověřené není.
