@@ -71,6 +71,13 @@ export interface BatchConfig {
    * charger pulled mid-batch would silently change what is being measured.
    */
   requirePowerSource?: "ac" | "battery";
+  /**
+   * Whether the system's low power mode must be on (true) or off (false). It
+   * throttles the machine, so a batch measuring it must not run without it and
+   * any other batch must not run with it. A platform that cannot report the
+   * mode cannot meet either.
+   */
+  requireLowPowerMode?: boolean;
   /** Below this charge the batch stops before the next run. */
   minBatteryPercent?: number;
 }

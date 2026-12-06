@@ -1,6 +1,6 @@
 {
   "name": "animbench",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Measure frame timing and main-thread load of web animations in a real browser, on desktop or Android.",
   "keywords": [
     "animation",

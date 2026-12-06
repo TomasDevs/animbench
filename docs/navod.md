@@ -47,8 +47,8 @@ pnpm exec playwright install chromium
 
 Vyžaduje Node 20 nebo novější.
 
-**Pro měření v práci uveďte verzi.** Například `npx animbench@0.2.0 batch
-config.json`, nebo klon repozitáře na značce `v0.2.0`. Od verze 0.2.0 je
+**Pro měření v práci uveďte verzi.** Například `npx animbench@0.2.1 batch
+config.json`, nebo klon repozitáře na značce `v0.2.1`. Od verze 0.2.0 je
 Playwright, a tím i sestavení Chromia, připnutý na přesnou verzi, takže obě
 cesty měří stejným prohlížečem na každém stroji. Ke každému běhu se zapisuje
 verze nástroje (`toolVersion`) i prohlížeče. Běh spuštěný ze zdrojového kódu
@@ -255,6 +255,7 @@ chlazených strojích má smysl ji zvýšit.
 | `refreshTolerance` | 0,1 | tolerance k očekávané frekvenci (0,1 = ±10 %) |
 | `minFramesInWindow` | — | běh s menším počtem snímků v měřeném okně se zahodí |
 | `requirePowerSource` | — | `ac` nebo `battery`; při jiném napájení se dávka zastaví |
+| `requireLowPowerMode` | — | `true` nebo `false`; dávka se zastaví, když je úsporný režim systému v jiném stavu nebo ho systém nehlásí |
 | `minBatteryPercent` | — | pod tímto nabitím se dávka zastaví před dalším během |
 
 Rozehřívací běhy proběhnou vždy jako první a do výsledků nevstupují. Měřené
@@ -273,11 +274,23 @@ frekvenci nenastavujte — v klidu může displej spadnout na nižší frekvenci
 a pravidlo by zahodilo všechny běhy.
 
 Napájení se kontroluje před každým během. Když neodpovídá `requirePowerSource`
-nebo nabití klesne pod `minBatteryPercent`, dávka se před dalším během ukončí
-a dosavadní běhy zůstanou uložené; běh, během kterého se napájení změnilo, se
-zahodí s důvodem `power-changed`. Ke každému běhu se zapisuje i úsporný režim
-systému (`environment.power.start.lowPowerMode`); je-li zapnutý, dávka na to na
-začátku upozorní, protože omezuje výkon a měřilo by se toto nastavení.
+nebo `requireLowPowerMode`, nebo nabití klesne pod `minBatteryPercent`, dávka se
+před dalším během ukončí a dosavadní běhy zůstanou uložené; běh, během kterého
+se napájení nebo úsporný režim změnil, se zahodí s důvodem `power-changed`.
+
+Ke každému běhu se zapisuje i úsporný režim systému
+(`environment.power.start.lowPowerMode`): na macOS Režim nízké spotřeby, na
+Windows Spořič energie, na Androidu Spořič baterie. Na Linuxu se nezjišťuje
+a zůstává prázdný. Je-li zapnutý, dávka na to na začátku upozorní, protože
+omezuje výkon a měřilo by se toto nastavení; s `requireLowPowerMode: true`
+upozornění odpadá. Na Windows se navíc zapisuje schéma napájení a režim
+napájení (`powerPlan`, např. `Vyvážený / best-performance`). Windows drží
+zvláštní režim pro síť a pro baterii; zapíše se ten pro aktuální napájení.
+Řádek `Power:` v hlavičce dávky vypíše obojí, takže se dá před měřením ověřit,
+že je systém hlásí.
+
+Běhy s úsporným režimem a bez něj, i běhy pod různým schématem nebo režimem
+napájení, se nikdy nesdružují.
 
 ### browser
 
@@ -588,7 +601,7 @@ Důvody zahození:
 | `stale-build` | stránka je připravená, ale nevystavuje `__benchStart` |
 | `refresh-mismatch` | klidová frekvence se liší od `expectedRefreshRateHz` víc, než dovoluje tolerance |
 | `too-few-frames` | v měřeném okně je méně snímků než `minFramesInWindow` |
-| `power-changed` | během běhu se změnilo napájení, které `requirePowerSource` vyžaduje |
+| `power-changed` | během běhu se změnilo napájení nebo úsporný režim, které `requirePowerSource` nebo `requireLowPowerMode` vyžaduje |
 | `timeout` | stránka neohlásila připravenost nebo dokončení včas |
 | `navigation-error` | adresu se nepodařilo načíst |
 | `trace-incomplete` | v trace chybí značka startu, snímky nejde sladit s během |
@@ -634,6 +647,8 @@ pak následují parametry matice, počty běhů a metriky.
 | `deviceModel`, `deviceCpu`, `deviceOs` | zařízení, na kterém se měřilo |
 | `toolVersion` | verze nástroje, které běhy skupiny měřily; víc verzí oddělených mezerou, `unknown` u záznamů starších než 0.2.0 |
 | `powerSource` | `ac` (síť), `battery`, nebo `unknown` |
+| `lowPowerMode` | `true`, `false`, nebo prázdné, když systém úsporný režim nehlásí |
+| `powerPlan` | jen Windows: schéma a režim napájení, např. `Vyvážený / best-performance` |
 | `display` | hlavní displej podle systému, např. `DELL U2719D 2560x1440@60Hz` |
 | `batteryMin`, `batteryMax` | rozsah nabití baterie během běhů skupiny |
 | `cpuSampleIntervalMs` | interval vzorkování procesoru; prázdné, když se nevzorkovalo |

@@ -292,6 +292,9 @@ export function parseConfig(raw: unknown, configPath?: string): BenchConfig {
       ...optionalPositive(batch, "expectedRefreshRateHz"),
       ...optionalPositive(batch, "refreshTolerance", 1),
       ...parseRequiredPower(batch["requirePowerSource"]),
+      ...(batch["requireLowPowerMode"] !== undefined
+        ? { requireLowPowerMode: parseBoolean(batch["requireLowPowerMode"], "batch.requireLowPowerMode", false) }
+        : {}),
       ...(batch["minBatteryPercent"] !== undefined
         ? { minBatteryPercent: parseBatteryFloor(batch["minBatteryPercent"]) }
         : {}),

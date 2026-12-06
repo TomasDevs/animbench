@@ -46,7 +46,7 @@ one does not launch.
 
 Playwright is pinned to an exact version, so a given animbench version always
 measures with the same Chromium build. For a study, name the version
-(`npx animbench@0.2.0 batch config.json`). Every run records the animbench
+(`npx animbench@0.2.1 batch config.json`). Every run records the animbench
 version that measured it.
 
 ## Usage

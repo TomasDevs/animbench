@@ -11,18 +11,18 @@ metodickou kapitolu práce.
 
 | oblast | stav |
 |---|---|
-| vydání | 0.2.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.0); závěrečné měření běží na této verzi. V `main` je navíc oprava hlášky v `install-browser`, která měření neovlivňuje; vyjde jako 0.2.1 až po závěrečném měření |
+| vydání | 0.2.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.0); závěrečné měření na Macu proběhlo na této verzi. Verze 0.2.1 (pro Windows) přidává jen diagnostiku napájení, rozdělení skupin podle úsporného režimu a opravu hlášky v `install-browser`; samotné měření nemění |
 | měření časování snímků | hotovo |
 | univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
 | snímky na displeji z trace | hotovo: metriky `moved…`, negativní kontrola ověřena, režie záznamu změřena v animbench-lab (D10, bez měřitelného vlivu) |
 | ořez na ustálené okno | hotovo |
 | vytížení procesoru (CDP) | hotovo, režie ověřena |
 | automatický záznam stroje a napájení | hotovo (macOS ověřen na stroji) |
-| testy | 183; prvních 97 ověřených mutacemi |
+| testy | 192; prvních 97 ověřených mutacemi |
 | pilotní měření | hotovo — 429 běhů, bez CPU vzorkování |
 | Android | hotovo, ověřeno na emulátoru — **čeká na skutečný telefon** |
 | zařízení a napájení v CSV, slučování sad | hotovo |
-| závěrečné měření | **probíhá** v animbench-lab na 0.2.0 (MacBook Air, vestavěný displej 60 Hz); 1 430 běhů na síti, 0 zahozených; blok Lottie změřen znovu po opravě aplikace (D14). Android čeká na telefon |
+| závěrečné měření | **probíhá** v animbench-lab. MacBook Air hotový na 0.2.0 (vestavěný displej 60 Hz): 1 430 běhů na síti, 0 zahozených, blok Lottie změřen znovu po opravě aplikace (D14), dále blok na baterii a s Režimem nízké spotřeby. Další je Windows na 0.2.1 (odchylka od D13). Android čeká na telefon |
 
 ---
 
@@ -146,6 +146,15 @@ Ručně zadané popisky už jednou selhaly: data měřená na 60 Hz nesla popise
 samy a napájení (síť či baterie a stav baterie) se čte před každým během a po
 něm, mimo měřený úsek. Notebooky na baterii omezují výkon, takže napájení je
 podmínka měření, ne detail stroje.
+
+Stejně se zapisuje úsporný režim systému (macOS, Windows od 0.2.1, Android)
+a na Windows od 0.2.1 i schéma a režim napájení, které se na síti a na baterii
+liší. Obojí je součástí podmínky měření: běhy se zapnutým a vypnutým úsporným
+režimem nebo pod jiným režimem napájení se nesdružují. Do verze 0.2.0 se
+úsporný režim jen zapisoval a podmínku neodděloval, takže bloky s ním a bez
+něj musely ležet v oddělených souborech, jak je animbench-lab měří. Volba
+`requireLowPowerMode` dávku zastaví, když je režim v jiném stavu, než blok
+vyžaduje, nebo když ho systém nehlásí.
 
 ### 12. Univerzální režim vkládá sondu, která plní tentýž kontrakt
 
@@ -427,8 +436,13 @@ Potvrdí je, nebo vyvrátí, závěrečné měření.
    čtyřikrát zpomaleném procesoru klesl `raf` na 27 snímků za sekundu na sondě
    i na displeji, kdežto `css-transition`, `css-keyframes` a `waapi` držely na
    displeji 60, přestože jejich hlavní vlákno kleslo na 11–26 (negativní
-   kontrola, rozhodnutí 14). Měření tak přímo dokládá teoretické tvrzení
-   o kompozitoru.
+   kontrola, rozhodnutí 14). Totéž ukázal skutečný úsporný režim místo
+   umělého zpomalení: s Režimem nízké spotřeby na MacBooku (grid 2000) klesla
+   sonda u všech technik (`refreshRatio` 0,40–0,92), ale na displeji si
+   `css-keyframes` a `waapi` udržely 0,998. `raf`, GSAP a Motion klesly spolu
+   se sondou (0,83–0,92) a `css-transition` na 0,79 se zhruba 248 zahozenými
+   snímky za běh. Měření tak přímo dokládá teoretické tvrzení o kompozitoru:
+   techniky se rozdělily podle vlákna, ve kterém animace běží.
 6. **Plynulost a náročnost jsou dvě různé veličiny.** `css-transition` je na
    displeji plynulá, ale hlavní vlákno zatěžuje ze všech technik nejvíc: při
    zpomalení na něm zbylo 11 snímků za sekundu, u ostatních 22–26. V pilotu
@@ -467,7 +481,8 @@ spuštěného přes Playwright na tomto stroji (viz omezení), ne o techniku.
   *Direct Rendering Display Compositor*. Srovnání technik to neovlivní, absolutní
   čísla se ale mohou lišit od běžného prohlížeče.
 - **Záznam napájení na Windows a Linuxu** je ověřený jen na ukázkových výstupech,
-  ne na skutečném stroji.
+  ne na skutečném stroji. Na Windows to platí i pro Spořič energie, schéma
+  a režim napájení (0.2.1); ověří je první dávka na Windows.
 - **Univerzální režim nezná stránku.** Měří pevný úsek bez ustáleného okna,
   stránku neposouvá ani s ní nepracuje a klidovou frekvenci bere z prázdné
   stránky. Výsledky jsou orientační a se závěry z režimu s vestavěnou sondou
@@ -477,8 +492,7 @@ spuštěného přes Playwright na tomto stroji (viz omezení), ne o techniku.
 
 ## Co zbývá
 
-Po závěrečném měření vydat 0.2.1: oprava hlášky v `install-browser` (už
-v `main`) a zvážit varování, když jsou v ustáleném okně snímky bez
+Po závěrečném měření zvážit varování, když jsou v ustáleném okně snímky bez
 aktualizace.
 
 1. **Android na skutečném telefonu** — jeden zkušební běh podle návodu,

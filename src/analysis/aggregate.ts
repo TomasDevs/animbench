@@ -1,4 +1,4 @@
-import { describeDisplay } from "../diagnostics/host.js";
+import { describeDisplay, describePowerPlan } from "../diagnostics/host.js";
 import type { CpuSample, RunRecord } from "../types/record.js";
 import type { UniversalSettings } from "../probe/universal.js";
 import { computeRunMetrics, type RunMetrics } from "./metrics.js";
@@ -24,6 +24,13 @@ export interface DeviceCondition {
   os: string;
   power: "ac" | "battery" | "unknown";
   /**
+   * The system's low power mode at the start of the run; null where the
+   * platform does not say. It throttles the machine as much as the battery.
+   */
+  lowPowerMode: boolean | null;
+  /** Windows power plan and mode, e.g. "Vyvážený / best-performance". */
+  powerPlan: string | null;
+  /**
    * Screen size and pixel ratio, e.g. "2560x1440@1x". One laptop on its own
    * Retina panel and on an external monitor draws four times as many pixels in
    * one case, so the two are different conditions.
@@ -48,6 +55,8 @@ export function deviceConditionOf(record: RunRecord): DeviceCondition {
     cpu: host?.cpu ?? "unknown",
     os: host?.osVersion ?? record.environment.operatingSystem ?? "unknown",
     power: record.environment.power?.start.source ?? "unknown",
+    lowPowerMode: record.environment.power?.start.lowPowerMode ?? null,
+    powerPlan: record.environment.power?.start.powerPlan ? describePowerPlan(record.environment.power.start.powerPlan) : null,
     display: displayOf(record),
   };
 }

@@ -8,6 +8,7 @@ export interface QualityRules {
   refreshTolerance?: number;
   minFramesInWindow?: number;
   requirePowerSource?: "ac" | "battery";
+  requireLowPowerMode?: boolean;
   minBatteryPercent?: number;
 }
 
@@ -19,6 +20,7 @@ export function qualityRules(batch: BatchConfig): QualityRules {
     ...(batch.refreshTolerance !== undefined ? { refreshTolerance: batch.refreshTolerance } : {}),
     ...(batch.minFramesInWindow !== undefined ? { minFramesInWindow: batch.minFramesInWindow } : {}),
     ...(batch.requirePowerSource !== undefined ? { requirePowerSource: batch.requirePowerSource } : {}),
+    ...(batch.requireLowPowerMode !== undefined ? { requireLowPowerMode: batch.requireLowPowerMode } : {}),
     ...(batch.minBatteryPercent !== undefined ? { minBatteryPercent: batch.minBatteryPercent } : {}),
   };
 }
@@ -35,6 +37,15 @@ export function powerBlocker(power: PowerState, rules: QualityRules): string | n
       `the batch requires ${SOURCE_NAMES[rules.requirePowerSource]} but the machine runs on ` +
       SOURCE_NAMES[power.source]
     );
+  }
+  if (rules.requireLowPowerMode !== undefined) {
+    const wanted = rules.requireLowPowerMode ? "on" : "off";
+    if (power.lowPowerMode === null || power.lowPowerMode === undefined) {
+      return `the batch requires low power mode ${wanted}, but this machine does not report it`;
+    }
+    if (power.lowPowerMode !== rules.requireLowPowerMode) {
+      return `the batch requires low power mode ${wanted}, but it is ${power.lowPowerMode ? "on" : "off"}`;
+    }
   }
   if (rules.minBatteryPercent !== undefined) {
     if (power.batteryPercent === null) {
@@ -76,6 +87,13 @@ export function checkQuality(
     return {
       reason: "power-changed",
       detail: `the run started on ${SOURCE_NAMES[power.start.source]} and ended on ${SOURCE_NAMES[power.end.source]}`,
+    };
+  }
+  // macOS turns low power mode on by itself when the battery runs low.
+  if (rules.requireLowPowerMode !== undefined && power && power.end.lowPowerMode !== rules.requireLowPowerMode) {
+    return {
+      reason: "power-changed",
+      detail: `low power mode was ${power.end.lowPowerMode ? "on" : "off"} at the end of the run, the batch requires it ${rules.requireLowPowerMode ? "on" : "off"}`,
     };
   }
 

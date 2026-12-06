@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { readEnvironment } from "./diagnostics/environment.js";
 import { openForBatch } from "./diagnostics/gpu-usage.js";
 import { readGpuStatus, type GpuStatus } from "./diagnostics/gpu.js";
-import { describeDisplay, type HostInfo, type PowerState } from "./diagnostics/host.js";
+import { describeDisplay, describePowerPlan, type HostInfo, type PowerState } from "./diagnostics/host.js";
 import { buildRunRecord } from "./runner/build-record.js";
 import { measureOnce } from "./runner/single-run.js";
 import { withTarget, type TargetOptions } from "./runner/target.js";
@@ -268,8 +268,15 @@ async function commandAggregate(
       ]
         .filter(Boolean)
         .join(" ") || "(no parameters)";
-    const label =
-      conditions.size > 1 ? `[${group.device.model}, ${group.device.power}] ${parameters}` : parameters;
+    const condition = [
+      group.device.model,
+      group.device.power,
+      group.device.lowPowerMode ? "low power mode" : null,
+      group.device.powerPlan,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const label = conditions.size > 1 ? `[${condition}] ${parameters}` : parameters;
     const discards = Object.entries(group.discardReasons)
       .map(([reason, count]) => `${reason}:${count}`)
       .join(" ");
@@ -310,8 +317,14 @@ function describePower(power: PowerState): string {
   const source = { ac: "mains", battery: "on battery", unknown: "unknown" }[power.source];
   const battery =
     power.batteryPercent === null ? "" : `, battery ${power.batteryPercent} % (${power.batteryState})`;
-  const saver = power.lowPowerMode ? ", LOW POWER MODE ON" : "";
-  return `${source}${battery}${saver}`;
+  const saver =
+    power.lowPowerMode === true
+      ? ", LOW POWER MODE ON"
+      : power.lowPowerMode === false
+        ? ", low power mode off"
+        : ", low power mode not reported";
+  const plan = power.powerPlan ? `, plan ${describePowerPlan(power.powerPlan)}` : "";
+  return `${source}${battery}${saver}${plan}`;
 }
 
 function formatDuration(ms: number): string {
@@ -355,7 +368,7 @@ async function commandBatch(configPath: string): Promise<void> {
     if (sequence === 0 && host) console.log(`Machine:  ${describeHost(host)}`);
     if (sequence === 0 && power) {
       console.log(`Power:    ${describePower(power.start)}`);
-      if (power.start.lowPowerMode) {
+      if (power.start.lowPowerMode && config.batch.requireLowPowerMode !== true) {
         console.log("WARNING:  low power mode throttles the machine; turn it off unless it is what you measure");
       }
     }
