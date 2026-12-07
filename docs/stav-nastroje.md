@@ -1,6 +1,6 @@
 # animbench — stav nástroje a metodická rozhodnutí
 
-Stav k 6. 12. 2026. Jak nástroj používat, popisuje [návod](navod.md). Tento
+Stav k 7. 12. 2026. Jak nástroj používat, popisuje [návod](navod.md). Tento
 dokument zaznamenává, **proč** je nástroj takový, jaký je: každé metodické
 rozhodnutí spolu s měřením, které k němu vedlo. Slouží jako podklad pro
 metodickou kapitolu práce.
@@ -11,7 +11,7 @@ metodickou kapitolu práce.
 
 | oblast | stav |
 |---|---|
-| vydání | 0.2.0 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.0` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.0); závěrečné měření na Macu proběhlo na této verzi. Verze 0.2.1 (pro Windows) přidává jen diagnostiku napájení, rozdělení skupin podle úsporného režimu a opravu hlášky v `install-browser`; samotné měření nemění |
+| vydání | 0.2.1 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.1` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.1). Závěrečné měření na Macu proběhlo na 0.2.0, Windows se měří na 0.2.1. Verze 0.2.1 přidává jen diagnostiku napájení pro Windows, volbu `requireLowPowerMode`, rozdělení skupin podle úsporného režimu a schématu napájení a opravu hlášky v `install-browser`; samotné měření nemění |
 | měření časování snímků | hotovo |
 | univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
 | snímky na displeji z trace | hotovo: metriky `moved…`, negativní kontrola ověřena, režie záznamu změřena v animbench-lab (D10, bez měřitelného vlivu) |
