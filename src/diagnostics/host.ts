@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
@@ -72,6 +73,15 @@ export interface PowerState {
    */
   lowPowerMode?: boolean | null;
   /**
+   * Windows only: what each source of the low power mode said, raw, because
+   * they disagree between Windows versions. `lowPowerMode` is on when any of
+   * them says so. Keys: `winrt` (PowerManager.EnergySaverStatus),
+   * `systemStatusFlag` (GetSystemPowerStatus), `energySaverStatus`
+   * (GUID_ENERGY_SAVER_STATUS, 0 off, 1 standard, 2 high savings) and
+   * `effectivePowerMode` (what Windows actually applies).
+   */
+  lowPowerModeSources?: Record<string, string>;
+  /**
    * Windows only: the active power plan and the power mode laid over it
    * ("Best performance", "Balanced" ...). Windows keeps a separate mode for
    * mains and for battery; this is the one for the current source.
@@ -87,9 +97,18 @@ export interface PowerPlan {
   mode: string | null;
 }
 
-/** One stable label per plan, used to keep power conditions apart. */
+/** The plan for people to read, e.g. "Rovnováha / best-performance". */
 export function describePowerPlan(plan: PowerPlan): string {
   return [plan.name ?? plan.guid ?? "unknown plan", plan.mode].filter(Boolean).join(" / ");
+}
+
+/**
+ * The plan as part of a group key: by its GUID, which neither the system's
+ * language nor whether its name could be read changes (0.2.1 read no name
+ * where WMI needs administrator rights).
+ */
+export function powerPlanKey(plan: PowerPlan): string {
+  return [plan.guid ?? plan.name ?? "unknown plan", plan.mode].filter(Boolean).join(" / ");
 }
 
 const UNKNOWN_POWER: PowerState = { source: "unknown", batteryPercent: null, batteryState: null };
@@ -158,14 +177,97 @@ const WINDOWS_POWER_MODES: Record<string, string> = {
 const GUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /**
+ * Win32 calls PowerShell has no cmdlet for, compiled once into a library in
+ * the temp folder and then only loaded: compiling takes about a second, and
+ * the power state is read twice per run.
+ *
+ * - `GetSystemPowerStatus`: SystemStatusFlag, which Microsoft names as the way
+ *   for applications to see the Windows 11 24H2 Energy Saver.
+ * - `GUID_ENERGY_SAVER_STATUS`: the Energy Saver level, delivered to a
+ *   callback right after registering.
+ * - `PowerRegisterForEffectivePowerModeNotifications`: the mode Windows
+ *   actually applies, likewise through a callback.
+ * - `PowerGetActiveScheme` and `PowerReadFriendlyName`: the plan and its name
+ *   in UTF-16, where WMI needs administrator rights on Windows 11 and powercfg
+ *   prints in the console code page.
+ *
+ * Every method returns -1 or null on failure instead of throwing.
+ */
+export const WINDOWS_POWER_HELPER = String.raw`using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class AnimbenchPower {
+  [StructLayout(LayoutKind.Sequential)]
+  struct SystemPowerStatus { public byte AcLineStatus; public byte BatteryFlag; public byte BatteryLifePercent; public byte SystemStatusFlag; public uint BatteryLifeTime; public uint BatteryFullLifeTime; }
+  [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
+  public static int StatusFlag() { SystemPowerStatus status; return GetSystemPowerStatus(out status) ? status.SystemStatusFlag : -1; }
+
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint SettingCallback(IntPtr context, uint type, IntPtr setting);
+  [StructLayout(LayoutKind.Sequential)] struct Subscription { public SettingCallback Callback; public IntPtr Context; }
+  [DllImport("powrprof.dll")] static extern uint PowerSettingRegisterNotification(ref Guid setting, uint flags, ref Subscription recipient, out IntPtr handle);
+  [DllImport("powrprof.dll")] static extern uint PowerSettingUnregisterNotification(IntPtr handle);
+  public static int EnergySaver() {
+    int result = -1; var done = new ManualResetEvent(false);
+    SettingCallback callback = (context, type, setting) => {
+      // POWERBROADCAST_SETTING: the setting's GUID, the data length, the data.
+      if (type == 0x8013 && setting != IntPtr.Zero && Marshal.ReadInt32(setting, 16) >= 4) { result = Marshal.ReadInt32(setting, 20); done.Set(); }
+      return 0;
+    };
+    var recipient = new Subscription { Callback = callback, Context = IntPtr.Zero };
+    var guid = new Guid("550e8400-e29b-41d4-a716-446655440000");
+    IntPtr handle;
+    if (PowerSettingRegisterNotification(ref guid, 2, ref recipient, out handle) != 0) return -1;
+    done.WaitOne(1000);
+    PowerSettingUnregisterNotification(handle);
+    GC.KeepAlive(callback);
+    return result;
+  }
+
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void ModeCallback(int mode, IntPtr context);
+  [DllImport("powrprof.dll")] static extern int PowerRegisterForEffectivePowerModeNotifications(uint version, ModeCallback callback, IntPtr context, out IntPtr handle);
+  [DllImport("powrprof.dll")] static extern int PowerUnregisterFromEffectivePowerModeNotifications(IntPtr handle);
+  public static int EffectiveMode() {
+    int result = -1; var done = new ManualResetEvent(false);
+    ModeCallback callback = (mode, context) => { result = mode; done.Set(); };
+    IntPtr handle;
+    if (PowerRegisterForEffectivePowerModeNotifications(2, callback, IntPtr.Zero, out handle) != 0 &&
+        PowerRegisterForEffectivePowerModeNotifications(1, callback, IntPtr.Zero, out handle) != 0) return -1;
+    done.WaitOne(1000);
+    PowerUnregisterFromEffectivePowerModeNotifications(handle);
+    GC.KeepAlive(callback);
+    return result;
+  }
+
+  [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+  [DllImport("powrprof.dll")] static extern uint PowerReadFriendlyName(IntPtr root, ref Guid scheme, IntPtr subgroup, IntPtr setting, byte[] buffer, ref uint size);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+  public static string ActivePlan() {
+    IntPtr pointer;
+    if (PowerGetActiveScheme(IntPtr.Zero, out pointer) != 0) return null;
+    var scheme = (Guid)Marshal.PtrToStructure(pointer, typeof(Guid));
+    LocalFree(pointer);
+    uint size = 0;
+    PowerReadFriendlyName(IntPtr.Zero, ref scheme, IntPtr.Zero, IntPtr.Zero, null, ref size);
+    if (size == 0) return scheme.ToString();
+    var buffer = new byte[size];
+    if (PowerReadFriendlyName(IntPtr.Zero, ref scheme, IntPtr.Zero, IntPtr.Zero, buffer, ref size) != 0) return scheme.ToString();
+    return scheme.ToString() + " " + Encoding.Unicode.GetString(buffer).TrimEnd((char)0);
+  }
+}`;
+
+const HELPER_DLL = `animbench-power-${createHash("sha256").update(WINDOWS_POWER_HELPER).digest("hex").slice(0, 12)}.dll`;
+
+/**
  * One Windows PowerShell 5.1 call for the whole power state, since each call
  * costs about half a second. Every part may fail on its own and then prints
  * nothing, so the parser reads whatever is there.
  *
  * - Energy saver: the WinRT `PowerManager.EnergySaverStatus`, which PowerShell
- *   7 cannot load; hence `powershell`, not `pwsh`.
- * - Plan: WMI `Win32_PowerPlan`, whose name arrives as Unicode; the GUID also
- *   from `powercfg`, whose text is in the console code page.
+ *   7 cannot load (hence `powershell`, not `pwsh`), and the helper above. On
+ *   Windows 11 25H2 WinRT said Off with Energy Saver on.
+ * - Plan: WMI `Win32_PowerPlan`, the helper, and `powercfg`, whose text is in
+ *   the console code page.
  * - Mode: the overlay schemes in the registry, one for mains and one for
  *   battery.
  */
@@ -173,6 +275,18 @@ export const WINDOWS_POWER_SCRIPT = [
   "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
   "Get-CimInstance Win32_Battery | Format-List EstimatedChargeRemaining,BatteryStatus",
   "try { 'EnergySaverStatus : ' + [Windows.System.Power.PowerManager,Windows.System.Power,ContentType=WindowsRuntime]::EnergySaverStatus } catch {}",
+  "$helper = @'",
+  WINDOWS_POWER_HELPER,
+  "'@",
+  "try {",
+  `  $dll = Join-Path $env:TEMP '${HELPER_DLL}'`,
+  "  if (-not (Test-Path $dll)) { Add-Type -TypeDefinition $helper -OutputAssembly $dll -OutputType Library -ErrorAction Stop }",
+  "  try { Add-Type -Path $dll -ErrorAction Stop } catch { Remove-Item $dll -ErrorAction SilentlyContinue; throw }",
+  "  'SystemStatusFlag : ' + [AnimbenchPower]::StatusFlag()",
+  "  'EnergySaverLevel : ' + [AnimbenchPower]::EnergySaver()",
+  "  'EffectivePowerMode : ' + [AnimbenchPower]::EffectiveMode()",
+  "  'ActivePlan : ' + [AnimbenchPower]::ActivePlan()",
+  "} catch { 'HelperError : ' + $_.Exception.Message }",
   "try { $plan = Get-CimInstance -Namespace root\\cimv2\\power -ClassName Win32_PowerPlan -Filter 'IsActive=True' -ErrorAction Stop; 'PowerPlanName : ' + $plan.ElementName; 'PowerPlanId : ' + $plan.InstanceID } catch {}",
   "try { 'ActiveScheme : ' + (powercfg /getactivescheme) } catch {}",
   "try { $modes = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes' -ErrorAction Stop; 'OverlayAc : ' + $modes.ActiveOverlayAcPowerScheme; 'OverlayDc : ' + $modes.ActiveOverlayDcPowerScheme } catch {}",
@@ -183,23 +297,67 @@ function line(text: string, key: string): string | null {
   return match && match[1] ? match[1] : null;
 }
 
+/** EFFECTIVE_POWER_MODE; 0 is also Energy Saver's high savings, 1 its standard level. */
+const EFFECTIVE_POWER_MODES = [
+  "battery-saver",
+  "better-battery",
+  "balanced",
+  "high-performance",
+  "max-performance",
+  "game-mode",
+  "mixed-reality",
+];
+
+/** A number the helper printed; its -1 means the call failed. */
+function reading(text: string, key: string): number | null {
+  const value = line(text, key);
+  return value !== null && /^\d+$/.test(value) ? Number(value) : null;
+}
+
+/** A name only when it survived its encoding. */
+function readable(name: string | null | undefined): string | null {
+  return name && !name.includes("\uFFFD") ? name : null;
+}
+
 /** Parses the output of `WINDOWS_POWER_SCRIPT`. */
 export function parseWindowsPower(text: string): PowerState {
   const battery = parseWindowsBattery(text);
 
-  // Disabled means energy saver cannot be turned on at all, so it is off.
-  const saver = line(text, "EnergySaverStatus");
-  const lowPowerMode = saver === "On" ? true : saver === "Off" || saver === "Disabled" ? false : null;
+  // Any source that says on wins: on Windows 11 25H2 WinRT said Off while
+  // Energy Saver was on. Disabled means it cannot be turned on, so it is off.
+  // Effective mode 1 is Energy Saver's standard level and also just the "best
+  // power efficiency" slider, so it decides nothing either way.
+  const winrt = line(text, "EnergySaverStatus");
+  const flag = reading(text, "SystemStatusFlag");
+  const level = reading(text, "EnergySaverLevel");
+  const effective = reading(text, "EffectivePowerMode");
+  const on = winrt === "On" || flag === 1 || (level !== null && level >= 1) || effective === 0;
+  const off = winrt === "Off" || winrt === "Disabled" || flag === 0 || level === 0 || (effective !== null && effective >= 2);
+  const lowPowerMode = on ? true : off ? false : null;
 
-  const guid = (GUID.exec(line(text, "PowerPlanId") ?? "") ?? GUID.exec(line(text, "ActiveScheme") ?? ""))?.[0];
+  const sources: Record<string, string> = {};
+  if (winrt) sources["winrt"] = winrt;
+  if (flag !== null) sources["systemStatusFlag"] = String(flag);
+  if (level !== null) sources["energySaverStatus"] = String(level);
+  if (effective !== null) sources["effectivePowerMode"] = EFFECTIVE_POWER_MODES[effective] ?? String(effective);
+
+  const helperPlan = line(text, "ActivePlan");
+  const scheme = line(text, "ActiveScheme");
+  const guid = [line(text, "PowerPlanId"), helperPlan, scheme]
+    .map((value) => GUID.exec(value ?? "")?.[0])
+    .find(Boolean);
+  const name =
+    readable(line(text, "PowerPlanName")) ??
+    readable(helperPlan?.replace(GUID, "").trim()) ??
+    readable(/\(([^()]+)\)\s*$/.exec(scheme ?? "")?.[1]?.trim());
   const overlay = line(text, battery.source === "battery" ? "OverlayDc" : "OverlayAc");
   const overlayGuid = overlay ? GUID.exec(overlay)?.[0]?.toLowerCase() : undefined;
-  const name = line(text, "PowerPlanName");
   const mode = overlayGuid ? (WINDOWS_POWER_MODES[overlayGuid] ?? overlayGuid) : null;
 
   return {
     ...battery,
     lowPowerMode,
+    ...(Object.keys(sources).length ? { lowPowerModeSources: sources } : {}),
     powerPlan: name || guid || mode ? { name, guid: guid?.toLowerCase() ?? null, mode } : null,
   };
 }

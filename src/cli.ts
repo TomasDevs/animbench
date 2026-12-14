@@ -323,8 +323,13 @@ function describePower(power: PowerState): string {
       : power.lowPowerMode === false
         ? ", low power mode off"
         : ", low power mode not reported";
+  const sources = power.lowPowerModeSources
+    ? ` (${Object.entries(power.lowPowerModeSources)
+        .map(([name, value]) => `${name} ${value}`)
+        .join(", ")})`
+    : "";
   const plan = power.powerPlan ? `, plan ${describePowerPlan(power.powerPlan)}` : "";
-  return `${source}${battery}${saver}${plan}`;
+  return `${source}${battery}${saver}${sources}${plan}`;
 }
 
 function formatDuration(ms: number): string {

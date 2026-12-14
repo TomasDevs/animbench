@@ -11,18 +11,18 @@ metodickou kapitolu práce.
 
 | oblast | stav |
 |---|---|
-| vydání | 0.2.1 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.1` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.1). Závěrečné měření na Macu proběhlo na 0.2.0, Windows se měří na 0.2.1. Verze 0.2.1 přidává jen diagnostiku napájení pro Windows, volbu `requireLowPowerMode`, rozdělení skupin podle úsporného režimu a schématu napájení a opravu hlášky v `install-browser`; samotné měření nemění |
+| vydání | 0.2.2 na [npm](https://www.npmjs.com/package/animbench), značka `v0.2.2` a [release na GitHubu](https://github.com/TomasDevs/animbench/releases/tag/v0.2.2). Závěrečné měření na Macu proběhlo na 0.2.0, Windows na síti na 0.2.1, Windows na baterii na 0.2.2. Verze 0.2.1 přidává jen diagnostiku napájení pro Windows, volbu `requireLowPowerMode`, rozdělení skupin podle úsporného režimu a schématu napájení a opravu hlášky v `install-browser`. Verze 0.2.2 opravuje čtení Spořiče energie na Windows 11 25H2 a čte název schématu bez práv správce. Ani jedna samotné měření nemění |
 | měření časování snímků | hotovo |
 | univerzální režim (libovolná stránka) | hotovo, ověřeno na testovací stránce a na webu MDN |
 | snímky na displeji z trace | hotovo: metriky `moved…`, negativní kontrola ověřena, režie záznamu změřena v animbench-lab (D10, bez měřitelného vlivu) |
 | ořez na ustálené okno | hotovo |
 | vytížení procesoru (CDP) | hotovo, režie ověřena |
 | automatický záznam stroje a napájení | hotovo (macOS ověřen na stroji) |
-| testy | 192; prvních 97 ověřených mutacemi |
+| testy | 196; prvních 97 ověřených mutacemi |
 | pilotní měření | hotovo — 429 běhů, bez CPU vzorkování |
 | Android | hotovo, ověřeno na emulátoru — **čeká na skutečný telefon** |
 | zařízení a napájení v CSV, slučování sad | hotovo |
-| závěrečné měření | **probíhá** v animbench-lab. MacBook Air hotový na 0.2.0 (vestavěný displej 60 Hz): 1 430 běhů na síti, 0 zahozených, blok Lottie změřen znovu po opravě aplikace (D14), dále blok na baterii a s Režimem nízké spotřeby. Další je Windows na 0.2.1 (odchylka od D13). Android čeká na telefon |
+| závěrečné měření | **probíhá** v animbench-lab. MacBook Air hotový na 0.2.0 (vestavěný displej 60 Hz): 1 430 běhů na síti, 0 zahozených, blok Lottie změřen znovu po opravě aplikace (D14), dále blok na baterii a s Režimem nízké spotřeby. Asus (Windows 11 25H2, displej 1920 × 1080 při 57,31 Hz) na síti na 0.2.1 (odchylka od D13, zhruba 1 320 běhů), bloky na baterii na 0.2.2. Android čeká na telefon |
 
 ---
 
@@ -155,6 +155,15 @@ režimem nebo pod jiným režimem napájení se nesdružují. Do verze 0.2.0 se
 něj musely ležet v oddělených souborech, jak je animbench-lab měří. Volba
 `requireLowPowerMode` dávku zastaví, když je režim v jiném stavu, než blok
 vyžaduje, nebo když ho systém nehlásí.
+
+Na Windows 11 25H2 vracel WinRT `PowerManager.EnergySaverStatus` hodnotu Off,
+i když Spořič energie svítil jako zapnutý, a WMI `Win32_PowerPlan` bez práv
+správce skončil chybou 0x80070668. Od 0.2.2 se proto spořič čte ze čtyř zdrojů
+(WinRT, `GetSystemPowerStatus`, `GUID_ENERGY_SAVER_STATUS`, efektivní režim
+napájení). Zapnutý je, když to hlásí kterýkoli z nich. Co řekl každý zdroj, se
+zapisuje k běhu (`lowPowerModeSources`). Název schématu se čte přes
+`PowerReadFriendlyName`. Skupiny se dělí podle GUID schématu, ne podle názvu,
+takže běhy z 0.2.1 bez názvu a z 0.2.2 s názvem zůstávají v jedné skupině.
 
 ### 12. Univerzální režim vkládá sondu, která plní tentýž kontrakt
 
@@ -480,9 +489,14 @@ spuštěného přes Playwright na tomto stroji (viz omezení), ne o techniku.
 - **Playwright spouští Chrome s vlastními přepínači**, mimo jiné s vypnutým
   *Direct Rendering Display Compositor*. Srovnání technik to neovlivní, absolutní
   čísla se ale mohou lišit od běžného prohlížeče.
-- **Záznam napájení na Windows a Linuxu** je ověřený jen na ukázkových výstupech,
-  ne na skutečném stroji. Na Windows to platí i pro Spořič energie, schéma
-  a režim napájení (0.2.1); ověří je první dávka na Windows.
+- **Záznam napájení na Linuxu** je ověřený jen na ukázkových výstupech, ne na
+  skutečném stroji. Na Windows je ověřený na Asusu s Windows 11 25H2: zdroj
+  napájení, baterie, GUID schématu a režim podle zdroje napájení od 0.2.1,
+  Spořič energie a název schématu od 0.2.2. Na jiných verzích Windows se může
+  lišit, který zdroj spořič hlásí; zapsané `lowPowerModeSources` to ukážou.
+- **Displej na Windows se nečte** (`host.display` je prázdné). Stránka vidí jen
+  emulovanou obrazovku, takže skupiny na Windows nesou rozlišení okna, ne
+  displeje. Klidovou frekvenci měří sonda (u Asusu 57,31 Hz, D18 v animbench-lab).
 - **Univerzální režim nezná stránku.** Měří pevný úsek bez ustáleného okna,
   stránku neposouvá ani s ní nepracuje a klidovou frekvenci bere z prázdné
   stránky. Výsledky jsou orientační a se závěry z režimu s vestavěnou sondou
@@ -493,7 +507,9 @@ spuštěného přes Playwright na tomto stroji (viz omezení), ne o techniku.
 ## Co zbývá
 
 Po závěrečném měření zvážit varování, když jsou v ustáleném okně snímky bez
-aktualizace.
+aktualizace, a čtení displeje na Windows (název, rozlišení a přesná frekvence
+z `QueryDisplayConfig`). Displej je součástí klíče skupiny, takže by uprostřed
+měření jednoho stroje rozdělil skupiny.
 
 1. **Android na skutečném telefonu** — jeden zkušební běh podle návodu,
    včetně bezdrátového ladění pro měření na baterii, které zatím ověřené není.

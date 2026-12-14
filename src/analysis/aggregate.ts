@@ -1,4 +1,4 @@
-import { describeDisplay, describePowerPlan } from "../diagnostics/host.js";
+import { describeDisplay, powerPlanKey } from "../diagnostics/host.js";
 import type { CpuSample, RunRecord } from "../types/record.js";
 import type { UniversalSettings } from "../probe/universal.js";
 import { computeRunMetrics, type RunMetrics } from "./metrics.js";
@@ -28,7 +28,10 @@ export interface DeviceCondition {
    * platform does not say. It throttles the machine as much as the battery.
    */
   lowPowerMode: boolean | null;
-  /** Windows power plan and mode, e.g. "Vyvážený / best-performance". */
+  /**
+   * Windows power plan by GUID and the power mode, e.g.
+   * "381b4222-f694-41f0-9685-ff5bb260df2e / best-performance".
+   */
   powerPlan: string | null;
   /**
    * Screen size and pixel ratio, e.g. "2560x1440@1x". One laptop on its own
@@ -56,7 +59,7 @@ export function deviceConditionOf(record: RunRecord): DeviceCondition {
     os: host?.osVersion ?? record.environment.operatingSystem ?? "unknown",
     power: record.environment.power?.start.source ?? "unknown",
     lowPowerMode: record.environment.power?.start.lowPowerMode ?? null,
-    powerPlan: record.environment.power?.start.powerPlan ? describePowerPlan(record.environment.power.start.powerPlan) : null,
+    powerPlan: record.environment.power?.start.powerPlan ? powerPlanKey(record.environment.power.start.powerPlan) : null,
     display: displayOf(record),
   };
 }
@@ -117,6 +120,8 @@ export interface GroupAggregate {
   cpuSampleIntervalMs: number | null;
   /** How many times the CPU was slowed for a negative control; null at full speed. */
   cpuThrottlingRate: number | null;
+  /** The power plan's name as Windows gives it, for reading; not part of the grouping. */
+  powerPlanName: string | null;
   /** Lowest and highest charge seen across the group's runs; null off battery data. */
   batteryPercent: { min: number; max: number } | null;
   /**
@@ -291,6 +296,8 @@ export function aggregateRuns(
       page: universalPageOf(first),
       cpuSampleIntervalMs: cpuSamplingOf(first),
       cpuThrottlingRate: first.cpuThrottlingRate ?? null,
+      powerPlanName:
+        groupRecords.map((record) => record.environment.power?.start.powerPlan?.name).find(Boolean) ?? null,
       batteryPercent: batteryRange(groupRecords),
       toolVersions: [...new Set(groupRecords.map((record) => record.toolVersion ?? "unknown"))].sort(),
       combination: first.combination,

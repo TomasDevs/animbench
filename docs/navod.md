@@ -47,8 +47,8 @@ pnpm exec playwright install chromium
 
 Vyžaduje Node 20 nebo novější.
 
-**Pro měření v práci uveďte verzi.** Například `npx animbench@0.2.1 batch
-config.json`, nebo klon repozitáře na značce `v0.2.1`. Od verze 0.2.0 je
+**Pro měření v práci uveďte verzi.** Například `npx animbench@0.2.2 batch
+config.json`, nebo klon repozitáře na značce `v0.2.2`. Od verze 0.2.0 je
 Playwright, a tím i sestavení Chromia, připnutý na přesnou verzi, takže obě
 cesty měří stejným prohlížečem na každém stroji. Ke každému běhu se zapisuje
 verze nástroje (`toolVersion`) i prohlížeče. Běh spuštěný ze zdrojového kódu
@@ -283,11 +283,21 @@ Ke každému běhu se zapisuje i úsporný režim systému
 Windows Spořič energie, na Androidu Spořič baterie. Na Linuxu se nezjišťuje
 a zůstává prázdný. Je-li zapnutý, dávka na to na začátku upozorní, protože
 omezuje výkon a měřilo by se toto nastavení; s `requireLowPowerMode: true`
-upozornění odpadá. Na Windows se navíc zapisuje schéma napájení a režim
-napájení (`powerPlan`, např. `Vyvážený / best-performance`). Windows drží
-zvláštní režim pro síť a pro baterii; zapíše se ten pro aktuální napájení.
-Řádek `Power:` v hlavičce dávky vypíše obojí, takže se dá před měřením ověřit,
-že je systém hlásí.
+upozornění odpadá.
+
+Windows hlásí Spořič energie různě podle verze, proto ho nástroj čte ze čtyř
+zdrojů a zapíše i to, co řekl každý z nich
+(`environment.power.start.lowPowerModeSources`): WinRT
+`PowerManager.EnergySaverStatus`, `GetSystemPowerStatus`, `GUID_ENERGY_SAVER_STATUS`
+a efektivní režim napájení. Spořič je zapnutý, když to hlásí kterýkoli z nich.
+Na Windows 11 25H2 WinRT hlásí vypnuto i se zapnutým spořičem. Volání Win32 se
+při prvním čtení zkompilují do knihovny v dočasné složce (`animbench-power-….dll`)
+a pak se už jen načítají.
+
+Na Windows se navíc zapisuje schéma napájení a režim napájení (`powerPlan`).
+Windows drží zvláštní režim pro síť a pro baterii; zapíše se ten pro aktuální
+napájení. Řádek `Power:` v hlavičce dávky vypíše obojí i hodnoty jednotlivých
+zdrojů spořiče, takže se dá před měřením ověřit, že je systém hlásí.
 
 Běhy s úsporným režimem a bez něj, i běhy pod různým schématem nebo režimem
 napájení, se nikdy nesdružují.
@@ -648,7 +658,8 @@ pak následují parametry matice, počty běhů a metriky.
 | `toolVersion` | verze nástroje, které běhy skupiny měřily; víc verzí oddělených mezerou, `unknown` u záznamů starších než 0.2.0 |
 | `powerSource` | `ac` (síť), `battery`, nebo `unknown` |
 | `lowPowerMode` | `true`, `false`, nebo prázdné, když systém úsporný režim nehlásí |
-| `powerPlan` | jen Windows: schéma a režim napájení, např. `Vyvážený / best-performance` |
+| `powerPlan` | jen Windows: GUID schématu a režim napájení, např. `381b4222-f694-41f0-9685-ff5bb260df2e / best-performance`; podle GUID, aby název v jiném jazyce nebo nepřečtený název nerozdělil skupinu |
+| `powerPlanName` | jen Windows: název schématu, jak ho systém uvádí, např. `Rovnováha`; skupiny podle něj nedělí |
 | `display` | hlavní displej podle systému, např. `DELL U2719D 2560x1440@60Hz` |
 | `batteryMin`, `batteryMax` | rozsah nabití baterie během běhů skupiny |
 | `cpuSampleIntervalMs` | interval vzorkování procesoru; prázdné, když se nevzorkovalo |

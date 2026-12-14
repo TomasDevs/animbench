@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WINDOWS_POWER_SCRIPT, parseWindowsPower, type PowerState } from "../src/diagnostics/host.js";
+import {
+  WINDOWS_POWER_HELPER,
+  WINDOWS_POWER_SCRIPT,
+  parseWindowsPower,
+  type PowerState,
+} from "../src/diagnostics/host.js";
 import { checkQuality, powerBlocker } from "../src/runner/quality.js";
 import { parseConfig } from "../src/config/load.js";
 import { aggregateRuns } from "../src/analysis/aggregate.js";
@@ -31,8 +36,59 @@ test("Windows: energy saver, plan and the battery's power mode are read", () => 
     batteryPercent: 87,
     batteryState: "discharging",
     lowPowerMode: true,
+    lowPowerModeSources: { winrt: "On" },
     powerPlan: { name: "Vyvážený", guid: "381b4222-f694-41f0-9685-ff5bb260df2e", mode: "best-power-efficiency" },
   });
+});
+
+// Windows 11 25H2 on the Asus: WinRT says Off with Energy Saver on, WMI needs
+// administrator rights, the helper answers.
+const WINDOWS_25H2 = (saver: { flag: number; level: number; effective: number }) =>
+  [
+    "EstimatedChargeRemaining : 64",
+    "BatteryStatus            : 1",
+    "EnergySaverStatus : Off",
+    `SystemStatusFlag : ${saver.flag}`,
+    `EnergySaverLevel : ${saver.level}`,
+    `EffectivePowerMode : ${saver.effective}`,
+    "ActivePlan : 381b4222-f694-41f0-9685-ff5bb260df2e Rovnováha",
+    "ActiveScheme : Identifikátor GUID schématu napájení: 381b4222-f694-41f0-9685-ff5bb260df2e  (Rovnováha)",
+    "OverlayAc : ded574b5-45a0-4f42-8737-46345c09c238",
+    "OverlayDc : 961cc777-2547-4f9d-8174-7d86181b8a7a",
+  ].join("\r\n");
+
+test("Windows 11 25H2: Energy Saver is on when any source says so, though WinRT says Off", () => {
+  const power = parseWindowsPower(WINDOWS_25H2({ flag: 1, level: 1, effective: 1 }));
+  assert.equal(power.lowPowerMode, true);
+  assert.deepEqual(power.lowPowerModeSources, {
+    winrt: "Off",
+    systemStatusFlag: "1",
+    energySaverStatus: "1",
+    effectivePowerMode: "better-battery",
+  });
+  assert.deepEqual(power.powerPlan, {
+    name: "Rovnováha",
+    guid: "381b4222-f694-41f0-9685-ff5bb260df2e",
+    mode: "best-power-efficiency",
+  });
+
+  assert.equal(parseWindowsPower(WINDOWS_25H2({ flag: 0, level: 0, effective: 1 })).lowPowerMode, false);
+  assert.equal(parseWindowsPower(WINDOWS_25H2({ flag: -1, level: 2, effective: -1 })).lowPowerMode, true, "level alone");
+  assert.equal(parseWindowsPower(WINDOWS_25H2({ flag: -1, level: -1, effective: 0 })).lowPowerMode, true, "high savings");
+});
+
+test("Windows: effective mode 1 alone decides nothing, a failed call is not a reading", () => {
+  const ambiguous = parseWindowsPower("EffectivePowerMode : 1\r\nSystemStatusFlag : -1\r\n");
+  assert.equal(ambiguous.lowPowerMode, null);
+  assert.deepEqual(ambiguous.lowPowerModeSources, { effectivePowerMode: "better-battery" });
+  assert.equal(parseWindowsPower("EffectivePowerMode : 3\r\n").lowPowerMode, false);
+});
+
+test("Windows: the plan's name comes from powercfg when nothing else gives it, unless garbled", () => {
+  const scheme = "ActiveScheme : Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)";
+  assert.equal(parseWindowsPower(scheme).powerPlan?.name, "Balanced");
+  assert.equal(parseWindowsPower(scheme.replace("Balanced", "Rovnov\uFFFDha")).powerPlan?.name, null);
+  assert.equal(parseWindowsPower("ActivePlan : 381b4222-f694-41f0-9685-ff5bb260df2e\r\n" + scheme).powerPlan?.name, "Balanced");
 });
 
 test("Windows: on mains the mains power mode applies", () => {
@@ -47,7 +103,7 @@ test("Windows: on mains the mains power mode applies", () => {
 });
 
 test("Windows: a desktop without a battery, without WinRT or WMI", () => {
-  // Only powercfg answered: the GUID is kept, its localised text is not.
+  // Only powercfg answered.
   const power = parseWindowsPower(
     "ActiveScheme : Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)\r\nOverlayAc : \r\nOverlayDc : \r\n",
   );
@@ -56,7 +112,7 @@ test("Windows: a desktop without a battery, without WinRT or WMI", () => {
     batteryPercent: null,
     batteryState: null,
     lowPowerMode: null,
-    powerPlan: { name: null, guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", mode: null },
+    powerPlan: { name: "High performance", guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", mode: null },
   });
 });
 
@@ -78,6 +134,11 @@ test("Windows: the script survives its encoding for -EncodedCommand", () => {
   assert.equal(Buffer.from(encoded, "base64").toString("utf16le"), WINDOWS_POWER_SCRIPT);
   assert.match(WINDOWS_POWER_SCRIPT, /root\\cimv2\\power/);
   assert.match(WINDOWS_POWER_SCRIPT, /HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes/);
+  // The helper sits in a here-string, which only a line starting with '@ ends.
+  const lines = WINDOWS_POWER_SCRIPT.split("\n");
+  assert.equal(lines.filter((text) => text.startsWith("'@")).length, 1);
+  assert.equal(lines[lines.indexOf("$helper = @'") + 1], WINDOWS_POWER_HELPER.split("\n")[0]);
+  assert.match(WINDOWS_POWER_SCRIPT, /animbench-power-[0-9a-f]{12}\.dll/);
 });
 
 const power = (lowPowerMode: boolean | null | undefined): PowerState => ({
@@ -97,13 +158,13 @@ test("requireLowPowerMode: the batch stops when the mode is wrong or unknown", (
   assert.equal(powerBlocker(power(true), {}), null, "no rule, no stop");
 });
 
-function record(lowPowerMode: boolean | null, plan?: string): RunRecord {
+function record(lowPowerMode: boolean | null, plan?: string, guid: string | null = null): RunRecord {
   const state: PowerState = {
     source: "battery",
     batteryPercent: 90,
     batteryState: "discharging",
     lowPowerMode,
-    ...(plan ? { powerPlan: { name: plan, guid: null, mode: "balanced" } } : {}),
+    ...(plan !== undefined ? { powerPlan: { name: plan || null, guid, mode: "balanced" } } : {}),
   };
   return {
     schema: 1,
@@ -165,4 +226,16 @@ test("runs with and without low power mode, or under different plans, are never 
     rows.map((row) => cell(row, "powerPlan")).sort(),
     ["", "", "", "Vysoký výkon / balanced", "Vyvážený / balanced"],
   );
+});
+
+test("a plan read with its name (0.2.2) and without it (0.2.1) stays one group, keyed by GUID", () => {
+  const guid = "381b4222-f694-41f0-9685-ff5bb260df2e";
+  const groups = aggregateRuns([record(false, "", guid), record(false, "Rovnováha", guid)]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0]?.device.powerPlan, `${guid} / balanced`);
+  assert.equal(groups[0]?.powerPlanName, "Rovnováha");
+
+  const [header, row] = buildCsv(groups).trim().split("\n");
+  const columns = (header as string).split(",");
+  assert.equal((row as string).split(",")[columns.indexOf("powerPlanName")], "Rovnováha");
 });
